@@ -1,0 +1,410 @@
+#!/bin/bash
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+WORK="$ROOT/.work/ibec-14G60"
+REVIEW_MT="$ROOT/port/N112AP/review/System/Library/Frameworks/MediaToolbox.framework/N112"
+DATA_DEV="${DATA_DEV:-/dev/disk0s1s3}"
+ROOTFS_DEV="${ROOTFS_DEV:-/dev/disk0s1s1}"
+
+find_sshpass() {
+    local cand
+    for cand in \
+        "$ROOT/bin/macos/arm64/sshpass" \
+        "$ROOT/bin/macos/sshpass" \
+        "$(command -v sshpass 2>/dev/null || true)" \
+        /opt/homebrew/bin/sshpass \
+        /usr/local/bin/sshpass; do
+        if [[ -n "$cand" && -x "$cand" ]]; then
+            echo "$cand"
+            return 0
+        fi
+    done
+    return 1
+}
+
+usage() {
+    cat <<'EOF'
+iPod touch 7 (N112AP) · iOS 10.3.3 (14G60) 一站式构建 / 刷入 / 驱动注入 / 引导脚本
+
+用法:
+  ./ipod7-ios10.sh <子命令> [选项]
+
+子命令:
+  check                   检查依赖工具、源 IPSW、本地引导包与注入驱动资产完整性
+  build [选项]            制作引导固件包（可选同时构建可刷入的定制 IPSW）
+    --ipsw                额外构建 dist/iPod9,1_10.3.3_14G60_turdus.ipsw
+    --reuse-rootfs        构建 IPSW 时复用已有 rootfs DMG（加快二次打包）
+    --boot-args STR       自定义 iBEC 启动参数
+  flash [选项]            使用 turdus_merula 刷入定制 IPSW（需先手动进 DFU）
+    --skip-pwn            跳过自动 turdusra1n -D
+    --ipsw PATH           指定自定义 IPSW 路径
+  ramdisk [选项]          使用本地 resources/ramdisk/ 引导 SSH Ramdisk（需先手动进 DFU，不依赖外部 SSHRD）
+    --check               仅检查本地 ramdisk 镜像与工具
+  inject [选项]           通过已进入的本地 SSH Ramdisk 注入全部 N112 用户态驱动并清理缓存
+    --data-dev DEV        指定 Data 分区设备节点（默认 /dev/disk0s1s3）
+    --no-clean            仅注入 Wi-Fi/相机/蓝牙驱动，不禁用 biometrickitd 或移除 iPhone App
+  boot [选项]             使用 12.3.1 iBSS + iBEC 引导已刷入的 iOS 10.3.3（需先手动进 DFU）
+    --build               引导前重新构建引导包
+    --boot-args STR       覆盖 iBEC 启动参数
+  clean-tmp               清理 /tmp 下临时日志与代理文件
+  -h, --help              显示本帮助
+
+典型完整流程:
+  1. ./ipod7-ios10.sh build --ipsw     # 制作定制 IPSW 与 SEPless 引导包
+  2. ./ipod7-ios10.sh flash            # 手动进 DFU 后刷入定制 IPSW
+  3. ./ipod7-ios10.sh ramdisk          # 手动进 DFU 后使用本地 resources/ramdisk 引导
+  4. ./ipod7-ios10.sh inject           # 注入 Wi-Fi / 双摄 / 蓝牙驱动并清理弹窗与残留图标
+  5. ./ipod7-ios10.sh boot             # 手动进 DFU 后引导进入 iOS 10.3.3 桌面
+EOF
+}
+
+ensure_proxy() {
+    local proxy_py="$1"
+    cat <<'PYEOF' > "$proxy_py"
+import os, plistlib, select, socket, struct, sys
+
+def rpc(s, req):
+    b = plistlib.dumps(req)
+    s.sendall(struct.pack('<IIII', 16 + len(b), 1, 8, 1) + b)
+    h = b''
+    while len(h) < 16:
+        c = s.recv(16 - len(h))
+        if not c:
+            break
+        h += c
+    n = struct.unpack('<I', h[:4])[0]
+    d = b''
+    while len(d) < n - 16:
+        c = s.recv(n - 16 - len(d))
+        if not c:
+            break
+        d += c
+    return plistlib.loads(d)
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect('/var/run/usbmuxd')
+devs = rpc(s, {'MessageType': 'ListDevices'})['DeviceList']
+cands = [d for d in devs if d['Properties'].get('ProductID') in (0x12aa, 0x12a8, 0x1291)]
+s.close()
+if not cands:
+    sys.stderr.write('[ERR] 未通过 usbmuxd 检测到处于 SSHRD 模式的设备。\n')
+    sys.exit(1)
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect('/var/run/usbmuxd')
+r = rpc(s, {'MessageType': 'Connect', 'DeviceID': cands[0]['DeviceID'], 'PortNumber': socket.htons(22)})
+if r.get('Number', 1) != 0:
+    sys.stderr.write(f'[ERR] 连接设备 SSH 端口 22 失败: {r}\n')
+    sys.exit(1)
+
+stdin_fd = sys.stdin.buffer.fileno()
+stdout_fd = sys.stdout.buffer.fileno()
+while True:
+    rd, _, _ = select.select([s, stdin_fd], [], [])
+    if s in rd:
+        data = s.recv(65536)
+        if not data:
+            break
+        os.write(stdout_fd, data)
+    if stdin_fd in rd:
+        data = os.read(stdin_fd, 65536)
+        if not data:
+            break
+        s.sendall(data)
+PYEOF
+}
+
+check_driver_assets() {
+    local ok=1
+    local assets=(
+        "$WORK/wifi_n112/C-43452__s-A3"
+        "$WORK/wifi_n112/baccus-2-PlatformConfig.plist"
+        "$WORK/adc-dionysus.12.bin.gz"
+        "$WORK/CameraSetup.n112.plist"
+        "$WORK/BlueTool.10compat"
+        "$WORK/BTServer.10patched"
+        "$REVIEW_MT/CameraSetup.plist"
+        "$REVIEW_MT/AVCaptureSession.plist"
+    )
+    for p in "${assets[@]}"; do
+        if [[ -e "$p" ]]; then
+            echo "  [OK] ${p#$ROOT/}"
+        else
+            echo "  [MISS] ${p#$ROOT/}"
+            ok=0
+        fi
+    done
+    return $((1 - ok))
+}
+
+cmd_check() {
+    echo "=== 1. 检查源 IPSW (ipsw/) ==="
+    for f in \
+        "$ROOT/ipsw/iPhone_7_10.3.3_14G60_Restore.ipsw" \
+        "$ROOT/ipsw/iPodtouch_10.3.3_14G60_Restore.ipsw" \
+        "$ROOT/ipsw/iPodtouch_12.3.1_16F8202_Restore.ipsw" \
+        "$ROOT/ipsw/iPodtouch_7_15.8.8_19H422_Restore.ipsw"; do
+        if [[ -f "$f" ]]; then
+            echo "  [OK] ipsw/$(basename "$f")"
+        else
+            echo "  [WARN] 缺少 ipsw/$(basename "$f")"
+        fi
+    done
+
+    echo "=== 2. 检查引导镜像 (.work/ibec-14G60) ==="
+    python3 "$ROOT/resources/py/build_ibec_boot.py" --work-dir "$WORK" --check
+
+    echo "=== 3. 检查用户态驱动注入资产 ==="
+    check_driver_assets
+
+    echo "=== 4. 检查本地 Ramdisk (resources/ramdisk) ==="
+    "$ROOT/shs/boot-ramdisk.sh" --check
+
+    echo "=== 5. 检查定制 IPSW ==="
+    if [[ -f "$ROOT/dist/iPod9,1_10.3.3_14G60_turdus.ipsw" ]]; then
+        echo "  [OK] dist/iPod9,1_10.3.3_14G60_turdus.ipsw"
+    else
+        echo "  [INFO] 尚未生成 dist/iPod9,1_10.3.3_14G60_turdus.ipsw（可运行 ./ipod7-ios10.sh build --ipsw）"
+    fi
+}
+
+cmd_build() {
+    local build_ipsw=0
+    local reuse_rootfs=0
+    local custom_boot_args=""
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --ipsw) build_ipsw=1; shift ;;
+            --reuse-rootfs) reuse_rootfs=1; shift ;;
+            --boot-args) custom_boot_args="${2:-}"; shift 2 ;;
+            *) echo "[ERR] build 未知参数: $1" >&2; exit 1 ;;
+        esac
+    done
+
+    echo "[1/2] 构建并校验 12.3.1 iBSS/iBEC + N112AP DeviceTree + SEPless 10.3.3 KernelCache..."
+    if [[ -n "$custom_boot_args" ]]; then
+        python3 "$ROOT/resources/py/build_ibec_boot.py" --work-dir "$WORK" --boot-args "$custom_boot_args"
+    else
+        python3 "$ROOT/resources/py/build_ibec_boot.py" --work-dir "$WORK"
+    fi
+
+    if [[ "$build_ipsw" -eq 1 ]]; then
+        echo "[2/2] 构建可刷入定制 IPSW (dist/iPod9,1_10.3.3_14G60_turdus.ipsw)..."
+        local extra=()
+        if [[ "$reuse_rootfs" -eq 1 ]]; then
+            extra+=(--reuse-rootfs)
+        fi
+        python3 "$ROOT/resources/py/build_turdus_ipsw.py" "${extra[@]}"
+    else
+        echo "[2/2] 跳过完整 IPSW 打包（如需同时生成 IPSW 请追加 --ipsw）。"
+    fi
+
+    echo "[OK] 固件构建与校验完成。"
+}
+
+cmd_flash() {
+    echo "[INFO] 调用 shs/flash-turdus.sh 执行定制 IPSW 刷入..."
+    exec "$ROOT/shs/flash-turdus.sh" --restore "$@"
+}
+
+cmd_ramdisk() {
+    echo "[INFO] 调用 shs/boot-ramdisk.sh 引导本地 SSH Ramdisk..."
+    exec "$ROOT/shs/boot-ramdisk.sh" "$@"
+}
+
+cmd_inject() {
+    local do_clean=1
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --data-dev) DATA_DEV="${2:-/dev/disk0s1s3}"; shift 2 ;;
+            --no-clean) do_clean=0; shift ;;
+            *) echo "[ERR] inject 未知参数: $1" >&2; exit 1 ;;
+        esac
+    done
+
+    echo "[INFO] 检查本地用户态驱动资产..."
+    check_driver_assets || {
+        echo "[ERR] 缺少必要驱动资产，请确认 .work/ibec-14G60/ 与 port/N112AP/review/ 完整。" >&2
+        exit 1
+    }
+
+    local sshpass_bin
+    sshpass_bin="$(find_sshpass)" || {
+        echo "[ERR] 未找到 sshpass（请确认 $ROOT/bin/macos/arm64/sshpass 存在）。" >&2
+        exit 1
+    }
+
+    local tmp_dir
+    tmp_dir="$(mktemp -d /tmp/ipod7_inject.XXXXXX)"
+    trap 'rm -rf "$tmp_dir"' EXIT
+
+    local proxy_py="$tmp_dir/sshrd_proxy.py"
+    ensure_proxy "$proxy_py"
+
+    # 准备含前摄 hdrSupported=True 与完整 N112 GNRParameters 的 MediaToolbox 配置目录
+    mkdir -p "$tmp_dir/N112_MT"
+    cp -a "$REVIEW_MT/"*.plist "$tmp_dir/N112_MT/"
+    cp -f "$WORK/CameraSetup.n112.plist" "$tmp_dir/N112_MT/CameraSetup.plist"
+    python3 -c "
+import plistlib, sys
+p = sys.argv[1]
+d = plistlib.loads(open(p, 'rb').read())
+for dev in d.get('AVCaptureDevices', []):
+    if dev.get('position') == 2:
+        dev['hdrSupported'] = True
+open(p, 'wb').write(plistlib.dumps(d, fmt=plistlib.FMT_BINARY))
+" "$tmp_dir/N112_MT/AVCaptureSession.plist"
+
+    local ssh_cmd=(
+        "$sshpass_bin" -p alpine ssh
+        -o StrictHostKeyChecking=no
+        -o UserKnownHostsFile=/dev/null
+        -o ProxyCommand="python3 $proxy_py"
+        root@localhost
+    )
+
+    echo "[1/5] 连接 SSHRD 并挂载 $ROOTFS_DEV (/mnt1) 与 $DATA_DEV (/mnt2)..."
+    "${ssh_cmd[@]}" "
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+set -e
+if ! /sbin/mount | grep -q ' on /mnt1 '; then
+    /sbin/mount_apfs $ROOTFS_DEV /mnt1
+fi
+if ! /sbin/mount | grep -q ' on /mnt2 '; then
+    /sbin/mount_apfs $DATA_DEV /mnt2
+fi
+echo '[OK] 分区已挂载:'
+/sbin/mount | grep /mnt
+"
+
+    echo "[2/5] 注入 Wi-Fi 固件 (BCM43452 / baccus-2)..."
+    tar -C "$WORK/wifi_n112" -cf - C-43452__s-A3 baccus-2-PlatformConfig.plist | \
+        "${ssh_cmd[@]}" '
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+set -e
+mkdir -p /mnt1/usr/share/firmware/wifi
+tar -C /mnt1/usr/share/firmware/wifi -xf -
+chmod -R a+rX /mnt1/usr/share/firmware/wifi/C-43452__s-A3
+chmod 0644 /mnt1/usr/share/firmware/wifi/baccus-2-PlatformConfig.plist
+'
+
+    echo "[3/5] 注入双摄 MediaToolbox 配置与 12.3.1 H9ISP 固件 (adc-dionysus.bin.gz)..."
+    tar -C "$tmp_dir/N112_MT" -cf - . | \
+        "${ssh_cmd[@]}" '
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+set -e
+mkdir -p /mnt1/System/Library/Frameworks/MediaToolbox.framework/N112
+tar -C /mnt1/System/Library/Frameworks/MediaToolbox.framework/N112 -xf -
+chmod 0644 /mnt1/System/Library/Frameworks/MediaToolbox.framework/N112/*.plist
+'
+    cat "$WORK/adc-dionysus.12.bin.gz" | \
+        "${ssh_cmd[@]}" '
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+set -e
+FW_DIR=/mnt1/System/Library/PrivateFrameworks/H9ISPServices.framework
+if [ ! -f "$FW_DIR/adc-dionysus.bin.gz.10.bak" ]; then
+    cp -p "$FW_DIR/adc-dionysus.bin.gz" "$FW_DIR/adc-dionysus.bin.gz.10.bak"
+fi
+cat > "$FW_DIR/adc-dionysus.bin.gz"
+chmod 0644 "$FW_DIR/adc-dionysus.bin.gz"
+'
+
+    echo "[4/5] 注入蓝牙 BlueTool (12.3.1 适配版) 与 BTServer (N112AP 修补版)..."
+    cat "$WORK/BlueTool.10compat" | \
+        "${ssh_cmd[@]}" '
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+set -e
+if [ ! -f /mnt1/usr/sbin/BlueTool.10.bak ]; then
+    cp -p /mnt1/usr/sbin/BlueTool /mnt1/usr/sbin/BlueTool.10.bak
+fi
+cat > /mnt1/usr/sbin/BlueTool
+chmod 0755 /mnt1/usr/sbin/BlueTool
+'
+    cat "$WORK/BTServer.10patched" | \
+        "${ssh_cmd[@]}" '
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+set -e
+if [ ! -f /mnt1/usr/sbin/BTServer.10.bak ]; then
+    cp -p /mnt1/usr/sbin/BTServer /mnt1/usr/sbin/BTServer.10.bak
+fi
+cat > /mnt1/usr/sbin/BTServer
+chmod 0755 /mnt1/usr/sbin/BTServer
+'
+
+    if [[ "$do_clean" -eq 1 ]]; then
+        echo "[5/5] 禁用 biometrickitd 弹窗、移除 iPhone 专属 App（保留 iMessage）并清理图标缓存..."
+        "${ssh_cmd[@]}" '
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+set -e
+# 1) 禁用 biometrickitd 二进制，彻底消除开机“无法激活 Touch ID”弹窗
+if [ -f /mnt1/usr/libexec/biometrickitd ]; then
+    mv -f /mnt1/usr/libexec/biometrickitd /mnt1/usr/libexec/biometrickitd.disabled
+fi
+
+# 2) 移除 iPod 无关的 iPhone 专属 App（备份至 /Applications.disabled，保留 MobileSMS.app/iMessage）
+mkdir -p /mnt1/Applications.disabled
+for app in MobilePhone.app Compass.app Bridge.app Fitness.app Passbook.app FieldTest.app DataActivation.app; do
+    if [ -d "/mnt1/Applications/$app" ]; then
+        mv -f "/mnt1/Applications/$app" /mnt1/Applications.disabled/
+    fi
+done
+
+# 3) 清理 iOS 10.3.3 真正的 LaunchServices 数据库与图标缓存（绝不触碰 MobileGestalt.plist）
+rm -f /mnt2/containers/Data/System/*/Library/Caches/com.apple.LaunchServices-*.csstore
+rm -rf /mnt2/containers/Shared/SystemGroup/systemgroup.com.apple.lsd.iconscache/Library/Caches/com.apple.IconsCache/*
+rm -f /mnt2/containers/Shared/SystemGroup/*/Library/Caches/com.apple.lsdidentifiers.plist
+rm -f /mnt2/installd/Library/MobileInstallation/LastBuildInfo.plist
+rm -f /mnt2/mobile/Library/SpringBoard/IconState.plist /mnt2/mobile/Library/SpringBoard/DesiredIconState.plist /mnt2/mobile/Library/FrontBoard/applicationState.db*
+
+sync
+/sbin/umount /mnt2
+/sbin/umount /mnt1
+echo "[OK] 全部驱动注入与清理完成，/mnt1 与 /mnt2 已安全卸载！"
+'
+    else
+        echo "[5/5] 跳过系统清理 (--no-clean)，同步并卸载分区..."
+        "${ssh_cmd[@]}" '
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+set -e
+sync
+/sbin/umount /mnt2
+/sbin/umount /mnt1
+echo "[OK] 驱动注入完成，/mnt1 与 /mnt2 已安全卸载！"
+'
+    fi
+}
+
+cmd_boot() {
+    exec "$ROOT/shs/boot-ibec.sh" "$@"
+}
+
+cmd_clean_tmp() {
+    rm -f /tmp/sshrd_proxy.py /tmp/kdis.py /tmp/cam_syslog*.txt /tmp/cam_bt_syslog.txt \
+          /tmp/frontcam*_syslog.txt /tmp/bt_touchid_syslog.txt /tmp/check_now_syslog.txt \
+          /tmp/h9isp_strings.txt /tmp/mg_*.plist /tmp/AVCaptureSession.n112.plist
+    echo "[OK] 已清理 /tmp 下的临时调试文件。"
+}
+
+SUBCMD="${1:-}"
+if [[ -z "$SUBCMD" || "$SUBCMD" == "-h" || "$SUBCMD" == "--help" ]]; then
+    usage
+    exit 0
+fi
+shift
+
+case "$SUBCMD" in
+    check) cmd_check "$@" ;;
+    build) cmd_build "$@" ;;
+    flash) cmd_flash "$@" ;;
+    ramdisk) cmd_ramdisk "$@" ;;
+    inject) cmd_inject "$@" ;;
+    boot) cmd_boot "$@" ;;
+    clean-tmp) cmd_clean_tmp "$@" ;;
+    *)
+        echo "[ERR] 未知子命令: $SUBCMD" >&2
+        usage
+        exit 1
+        ;;
+esac

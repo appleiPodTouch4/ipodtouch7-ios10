@@ -1,0 +1,36 @@
+# macOS / Python / Editor
+.DS_Store
+**/.DS_Store
+__pycache__/
+*.py[cod]
+*.swp
+.irecovery
+
+# 官方固件 / 镜像 / 构建缓存与输出
+ipsw/
+*.ipsw
+*.dmg
+.work/
+dist/
+turdus_merula/
+turdus_m3rula*/
+resources/ramdisk/*.img4
+
+# 离线分析生成产物与报告
+port/N112AP/
+port/audio-14G60/
+port/audio-io-14G60/
+port/board-14G60/
+port/camera-14G60/
+port/desktop-profiles-14G60/
+port/drivers-14G60/
+port/graphics-14G60/
+port/input-14G60/
+port/peripherals-14G60/
+port/system-lab-01/
+port/thermal-14G60/
+port/touch-14G60/
+reports/*.csv
+reports/*.json
+reports/pod*/
+reports/phone*/
