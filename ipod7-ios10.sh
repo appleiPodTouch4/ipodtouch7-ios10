@@ -385,7 +385,7 @@ if ! /sbin/mount | grep -q ' on /mnt2 '; then
     /sbin/mount_apfs '$DATA_DEV' /mnt2
 fi
 if ! grep -Fq '$DATA_DEV /private/var' /mnt1/etc/fstab 2>/dev/null; then
-    echo '[INFO] 更新 /mnt1/etc/fstab，将 /private/var 指向 $DATA_DEV（无 protect 加密标记）...'
+    echo '[INFO] 更新 /mnt1/etc/fstab，将 /private/var 指向 ${DATA_DEV}（无 protect 加密标记）...'
     cp -n /mnt1/etc/fstab /mnt1/etc/fstab.orig 2>/dev/null || true
     cat > /mnt1/etc/fstab <<FSTAB
 $ROOTFS_DEV / apfs ro 0 1
