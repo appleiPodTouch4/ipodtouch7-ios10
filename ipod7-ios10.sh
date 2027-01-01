@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 WORK="$ROOT/.work/ibec-14G60"
-DATA_DEV="${DATA_DEV:-/dev/disk0s1s3}"
+DATA_DEV="${DATA_DEV:-auto}"
 ROOTFS_DEV="${ROOTFS_DEV:-/dev/disk0s1s1}"
 VENV_DIR="${VENV_DIR:-$ROOT/.venv}"
 PYTHON_BIN=""
@@ -81,7 +81,7 @@ iPod touch 7 (N112AP) · iOS 10.3.3 (14G60) 一站式构建 / 刷入 / 驱动注
   ramdisk [选项]          使用本地 resources/ramdisk/dist/ 引导 SSH Ramdisk（需先手动进 DFU，不依赖外部 SSHRD）
     --check               仅检查本地 ramdisk 镜像与工具
   inject [选项]           通过已进入的本地 SSH Ramdisk 注入全部 N112 用户态驱动并清理缓存
-    --data-dev DEV        指定 Data 分区设备节点（默认 /dev/disk0s1s3）
+    --data-dev DEV        指定 Data 分区设备节点（默认 auto：优先 /dev/disk0s1s3，否则 /dev/disk0s1s2）
     --no-clean            仅注入 Wi-Fi/相机/蓝牙驱动，不禁用 biometrickitd 或移除 iPhone App
   boot [选项]             使用 12.3.1 iBSS + iBEC 引导已刷入的 iOS 10.3.3（需先手动进 DFU）
     --build               引导前重新构建引导包
@@ -359,15 +359,28 @@ cmd_inject() {
         root@localhost
     )
 
-    echo "[1/5] 连接 SSHRD 并挂载 $ROOTFS_DEV (/mnt1) 与 $DATA_DEV (/mnt2)..."
+    echo "[1/5] 连接 SSHRD 并挂载 $ROOTFS_DEV (/mnt1) 与 Data 分区 ($DATA_DEV -> /mnt2)..."
     "${ssh_cmd[@]}" "
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 set -e
+DATA_DEV='$DATA_DEV'
+if [ \"\$DATA_DEV\" = 'auto' ]; then
+    if [ -e /dev/disk0s1s3 ]; then
+        DATA_DEV=/dev/disk0s1s3
+    elif [ -e /dev/disk0s1s2 ]; then
+        DATA_DEV=/dev/disk0s1s2
+    else
+        echo '[ERR] 未找到 Data 分区 (/dev/disk0s1s2 或 /dev/disk0s1s3):' >&2
+        ls -la /dev/disk* >&2
+        exit 1
+    fi
+fi
+echo \"[INFO] 选定 Data 分区: \$DATA_DEV\"
 if ! /sbin/mount | grep -q ' on /mnt1 '; then
     /sbin/mount_apfs $ROOTFS_DEV /mnt1
 fi
 if ! /sbin/mount | grep -q ' on /mnt2 '; then
-    /sbin/mount_apfs $DATA_DEV /mnt2
+    /sbin/mount_apfs \"\$DATA_DEV\" /mnt2
 fi
 echo '[OK] 分区已挂载:'
 /sbin/mount | grep /mnt
