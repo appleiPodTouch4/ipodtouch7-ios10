@@ -25,7 +25,23 @@
 
 ## 一站式脚本使用指南 (`ipod7-ios10.sh`)
 
-根目录提供整合脚本 [`ipod7-ios10.sh`](ipod7-ios10.sh)，涵盖**环境检查 → 固件制作 → 刷入 → SSHRD 驱动注入 → 引导启动**全流程：
+根目录提供整合脚本 [`ipod7-ios10.sh`](ipod7-ios10.sh)，涵盖**前置准备 → 环境检查 → 固件制作 → 刷入 → 本地 Ramdisk 引导与驱动注入 → 引导启动**全流程：
+
+### 0. 首次克隆前置准备（必读）
+由于官方固件与已解密的 Apple 引导镜像体积较大且涉及版权，仓库默认忽略 `ipsw/` 与 `resources/ramdisk/*.img4`。全新 `git clone` 后请先完成以下两步：
+
+1. **放入官方源 IPSW 到 `ipsw/` 目录**：
+   - `ipsw/iPhone_7_10.3.3_14G60_Restore.ipsw`
+   - `ipsw/iPodtouch_10.3.3_14G60_Restore.ipsw`
+   - `ipsw/iPodtouch_12.3.1_16F8202_Restore.ipsw`
+   - `ipsw/iPodtouch_7_15.8.8_19H422_Restore.ipsw`（可选，仅用于离线对比校验）
+2. **准备已解密的 12.3.1 `iBSS.img4` / `iBEC.img4`**（任选一种方式）：
+   - **方式 A（推荐，直接真机 DFU 解密）**：将 iPod touch 7 手动进入 **DFU 模式**，运行：
+     ```bash
+     ./ipod7-ios10.sh decrypt-iboot
+     ```
+     脚本会自动用内置 `bin/macos/gaster` 从 `ipsw/iPodtouch_12.3.1_16F8202_Restore.ipsw` 解密并打补丁生成 `resources/ramdisk/{iBSS,iBEC}.img4`。
+   - **方式 B（已有本地 12.3.1 Ramdisk 镜像）**：直接将已制作好的 `iBSS.img4`、`iBEC.img4`（以及用于 `./ipod7-ios10.sh ramdisk` 的 `ramdisk.img4`、`devicetree.img4`、`trustcache.img4`、`kernelcache.img4`、`logo.img4`）复制到 `resources/ramdisk/` 目录。
 
 ### 1. 环境与资产检查
 ```bash
