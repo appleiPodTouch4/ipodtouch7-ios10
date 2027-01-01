@@ -6,6 +6,34 @@ WORK="$ROOT/.work/ibec-14G60"
 REVIEW_MT="$ROOT/port/N112AP/review/System/Library/Frameworks/MediaToolbox.framework/N112"
 DATA_DEV="${DATA_DEV:-/dev/disk0s1s3}"
 ROOTFS_DEV="${ROOTFS_DEV:-/dev/disk0s1s1}"
+VENV_DIR="${VENV_DIR:-$ROOT/.venv}"
+PYTHON_BIN=""
+
+ensure_python() {
+    local sys_py=""
+    if command -v python3 >/dev/null 2>&1; then
+        sys_py="$(command -v python3)"
+    else
+        echo "[ERR] 未检测到 python3，请先安装 Python 3（如: brew install python 或 xcode-select --install）。" >&2
+        exit 1
+    fi
+
+    if [[ ! -x "$VENV_DIR/bin/python" ]]; then
+        echo "[INFO] 未检测到本地虚拟环境，正在创建 $VENV_DIR ..."
+        "$sys_py" -m venv "$VENV_DIR"
+    fi
+
+    PYTHON_BIN="$VENV_DIR/bin/python"
+    export VIRTUAL_ENV="$VENV_DIR"
+    export PATH="$VENV_DIR/bin:$PATH"
+
+    if [[ -f "$ROOT/requirements.txt" ]]; then
+        if ! "$PYTHON_BIN" -c "import lzss" >/dev/null 2>&1; then
+            echo "[INFO] 正在虚拟环境中安装 Python 依赖 (requirements.txt)..."
+            "$VENV_DIR/bin/pip" install --disable-pip-version-check -r "$ROOT/requirements.txt"
+        fi
+    fi
+}
 
 find_sshpass() {
     local cand
@@ -451,13 +479,13 @@ fi
 shift
 
 case "$SUBCMD" in
-    check) cmd_check "$@" ;;
+    check) ensure_python; cmd_check "$@" ;;
     decrypt-iboot) cmd_decrypt_iboot "$@" ;;
-    build) cmd_build "$@" ;;
-    flash) cmd_flash "$@" ;;
+    build) ensure_python; cmd_build "$@" ;;
+    flash) ensure_python; cmd_flash "$@" ;;
     ramdisk) cmd_ramdisk "$@" ;;
-    inject) cmd_inject "$@" ;;
-    boot) cmd_boot "$@" ;;
+    inject) ensure_python; cmd_inject "$@" ;;
+    boot) ensure_python; cmd_boot "$@" ;;
     clean-tmp) cmd_clean_tmp "$@" ;;
     *)
         echo "[ERR] 未知子命令: $SUBCMD" >&2

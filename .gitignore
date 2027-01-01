@@ -3,6 +3,8 @@
 **/.DS_Store
 __pycache__/
 *.py[cod]
+.venv/
+venv/
 *.swp
 .irecovery
 restore.sh
