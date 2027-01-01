@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import firmware  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-SSHRD_BIN = Path('/Users/mry0000/Desktop/SSHRD_Script_arm64/Darwin/x86_64')
+SSHRD_BIN = ROOT / 'bin/macos'
 N112_12_IPSW = ROOT / 'ipsw/iPodtouch_12.3.1_16F8202_Restore.ipsw'
 LIVE_DT = ROOT / '.work/device-live/dt_live.txt'
 

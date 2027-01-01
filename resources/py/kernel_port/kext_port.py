@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import firmware  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
-SSHRD_BIN = Path('/Users/mry0000/Desktop/SSHRD_Script_arm64/Darwin/x86_64')
+SSHRD_BIN = ROOT / 'bin/macos'
 D10_IPSW = ROOT / 'ipsw/iPhone_7_10.3.3_14G60_Restore.ipsw'
 N102_IPSW = ROOT / 'ipsw/iPodtouch_10.3.3_14G60_Restore.ipsw'
 N102_KCACHE_RAW = ROOT / '.work/boot-14G60/kcache.n102.raw'
@@ -800,7 +800,16 @@ def inject_touch_personality(kernel_raw: bytearray) -> None:
     if any(e.get('CFBundleIdentifier') == 'com.apple.driver.AppleMultitouchSPIN102' for e in entries):
         return
 
-    touch_dict = plistlib.loads(TOUCH_PLIST.read_bytes())
+    if TOUCH_PLIST.is_file():
+        touch_dict = plistlib.loads(TOUCH_PLIST.read_bytes())
+    else:
+        n102_raw = _load_n102_raw_kernel()
+        n102_entries = firmware.osxml(firmware.prelink_section(n102_raw))['_PrelinkInfoDictionary']
+        touch_dict = next(
+            (e for e in n102_entries if e.get('CFBundleIdentifier') == 'com.apple.driver.AppleMultitouchSPIN102'),
+            None,
+        )
+        firmware.require(touch_dict is not None, 'AppleMultitouchSPIN102 not found in N102 14G60 kernelcache')
     touch_dict['_PrelinkBundlePath'] = '/System/Library/Extensions/AppleMultitouchSPI.kext/PlugIns/AppleMultitouchSPIN102.kext'
     entry_xml = dict_to_compact_xml(touch_dict).encode('utf-8')
 
@@ -1229,7 +1238,7 @@ def build_kernelcache(out_im4p: Path, with_audio_diag: bool = False, prepatch: b
     """
     firmware.require(mode in ('turdus', 'ibec'), f'unsupported kernelcache mode: {mode}')
     firmware.require(D10_IPSW.is_file(), f'missing {D10_IPSW}')
-    firmware.require(TOUCH_PLIST.is_file(), f'missing {TOUCH_PLIST}')
+    firmware.require(TOUCH_PLIST.is_file() or N102_KCACHE_RAW.is_file() or N102_IPSW.is_file(), f'missing {TOUCH_PLIST} and {N102_IPSW}')
     required_tools = ['img4']
     if prepatch:
         required_tools.extend(['Kernel64Patcher', 'KPlooshFinder'])

@@ -32,6 +32,7 @@ iPod touch 7 (N112AP) · iOS 10.3.3 (14G60) 一站式构建 / 刷入 / 驱动注
 
 子命令:
   check                   检查依赖工具、源 IPSW、本地引导包与注入驱动资产完整性
+  decrypt-iboot           (需先手动进 DFU) 用本地 gaster 从 ipsw/ 12.3.1 IPSW 解密生成 resources/ramdisk/{iBSS,iBEC}.img4
   build [选项]            制作引导固件包（可选同时构建可刷入的定制 IPSW）
     --ipsw                额外构建 dist/iPod9,1_10.3.3_14G60_turdus.ipsw
     --reuse-rootfs        构建 IPSW 时复用已有 rootfs DMG（加快二次打包）
@@ -153,13 +154,17 @@ cmd_check() {
     done
 
     echo "=== 2. 检查引导镜像 (.work/ibec-14G60) ==="
-    python3 "$ROOT/resources/py/build_ibec_boot.py" --work-dir "$WORK" --check
+    if [[ -f "$WORK/BootManifest.json" ]]; then
+        python3 "$ROOT/resources/py/build_ibec_boot.py" --work-dir "$WORK" --check
+    else
+        echo "  [INFO] 尚未构建引导镜像（请先运行 ./ipod7-ios10.sh build）"
+    fi
 
     echo "=== 3. 检查用户态驱动注入资产 ==="
-    check_driver_assets
+    check_driver_assets || echo "  [INFO] 部分驱动资产尚未生成（首次部署前请准备好 .work/ibec-14G60/ 资产）"
 
     echo "=== 4. 检查本地 Ramdisk (resources/ramdisk) ==="
-    "$ROOT/shs/boot-ramdisk.sh" --check
+    "$ROOT/shs/boot-ramdisk.sh" --check || echo "  [INFO] 缺少本地 ramdisk/*.img4；如仅需制作引导包，可先手动进 DFU 运行 ./ipod7-ios10.sh decrypt-iboot"
 
     echo "=== 5. 检查定制 IPSW ==="
     if [[ -f "$ROOT/dist/iPod9,1_10.3.3_14G60_turdus.ipsw" ]]; then
@@ -167,6 +172,48 @@ cmd_check() {
     else
         echo "  [INFO] 尚未生成 dist/iPod9,1_10.3.3_14G60_turdus.ipsw（可运行 ./ipod7-ios10.sh build --ipsw）"
     fi
+}
+
+cmd_decrypt_iboot() {
+    local ipsw_12="$ROOT/ipsw/iPodtouch_12.3.1_16F8202_Restore.ipsw"
+    local out_dir="$ROOT/resources/ramdisk"
+    local gaster="$ROOT/bin/macos/gaster"
+    local img4="$ROOT/bin/macos/img4"
+    local img4tool="$ROOT/bin/macos/img4tool"
+    local iboot_patcher="$ROOT/bin/macos/iBoot64Patcher"
+    local shsh="$ROOT/resources/shsh/0x8010.shsh2"
+
+    [[ -f "$ipsw_12" ]] || { echo "[ERR] 缺少 12.3.1 IPSW: $ipsw_12" >&2; exit 1; }
+    for t in "$gaster" "$img4" "$img4tool" "$iboot_patcher"; do
+        [[ -x "$t" ]] || { echo "[ERR] 缺少本地工具: $t" >&2; exit 1; }
+    done
+    [[ -f "$shsh" ]] || { echo "[ERR] 缺少 SHSH: $shsh" >&2; exit 1; }
+
+    local tmp_dir
+    tmp_dir="$(mktemp -d /tmp/ipod7_iboot.XXXXXX)"
+    trap 'rm -rf "$tmp_dir"' EXIT
+
+    echo "[1/4] 从 12.3.1 IPSW 提取 iBSS / iBEC..."
+    unzip -p "$ipsw_12" Firmware/dfu/iBSS.n112.RELEASE.im4p > "$tmp_dir/iBSS.im4p"
+    unzip -p "$ipsw_12" Firmware/dfu/iBEC.n112.RELEASE.im4p > "$tmp_dir/iBEC.im4p"
+    "$img4tool" -e -s "$shsh" -m "$tmp_dir/IM4M" >/dev/null
+
+    echo "[2/4] 使用本地 gaster pwn + decrypt 解密 iBSS / iBEC（请确保设备处于 DFU 模式）..."
+    "$gaster" pwn || true
+    "$gaster" decrypt "$tmp_dir/iBSS.im4p" "$tmp_dir/iBSS.raw"
+    "$gaster" decrypt "$tmp_dir/iBEC.im4p" "$tmp_dir/iBEC.raw"
+
+    echo "[3/4] 使用 iBoot64Patcher 打补丁并封装为 img4..."
+    "$iboot_patcher" "$tmp_dir/iBSS.raw" "$tmp_dir/iBSS.patched"
+    "$iboot_patcher" "$tmp_dir/iBEC.raw" "$tmp_dir/iBEC.patched" -b "rd=md0 debug=0x2014e -v wdt=-1" -n
+    mkdir -p "$out_dir"
+    "$img4" -i "$tmp_dir/iBSS.patched" -o "$out_dir/iBSS.img4" -M "$tmp_dir/IM4M" -A -T ibss
+    "$img4" -i "$tmp_dir/iBEC.patched" -o "$out_dir/iBEC.img4" -M "$tmp_dir/IM4M" -A -T ibec
+    echo "12.3.1" > "$out_dir/version"
+
+    echo "[4/4] 已生成:"
+    ls -lh "$out_dir/iBSS.img4" "$out_dir/iBEC.img4"
+    echo "[OK] 现在可以运行 ./ipod7-ios10.sh build"
 }
 
 cmd_build() {
@@ -396,6 +443,7 @@ shift
 
 case "$SUBCMD" in
     check) cmd_check "$@" ;;
+    decrypt-iboot) cmd_decrypt_iboot "$@" ;;
     build) cmd_build "$@" ;;
     flash) cmd_flash "$@" ;;
     ramdisk) cmd_ramdisk "$@" ;;

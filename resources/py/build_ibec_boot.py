@@ -14,9 +14,9 @@ from build_devicetree import build_devicetree  # noqa: E402
 from kernel_port.kext_port import build_kernelcache  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-SSHRD_DIR = Path('/Users/mry0000/Desktop/SSHRD_Script_arm64')
-SSHRD_BIN = SSHRD_DIR / 'Darwin/x86_64'
+SSHRD_BIN = ROOT / 'bin/macos'
 LOCAL_RAMDISK = ROOT / 'resources/ramdisk'
+LOCAL_SHSH = ROOT / 'resources/shsh/0x8010.shsh2'
 WORK_DIR = ROOT / '.work/ibec-14G60'
 
 DEFAULT_BOOT_ARGS = (
@@ -34,7 +34,7 @@ def _ensure_im4m(dst: Path) -> Path:
     if legacy_im4m.is_file() and legacy_im4m.stat().st_size > 0:
         shutil.copy2(legacy_im4m, dst)
         return dst
-    shsh = SSHRD_DIR / 'resources/shsh/0x8010.shsh2'
+    shsh = LOCAL_SHSH
     firmware.require(shsh.is_file(), f'missing IM4M source: {shsh}')
     subprocess.run([str(SSHRD_BIN / 'img4tool'), '-e', '-s', str(shsh), '-m', str(dst)], check=True)
     return dst
@@ -198,7 +198,16 @@ def build_bundle(work_dir: Path = WORK_DIR, boot_args: str = DEFAULT_BOOT_ARGS) 
     firmware.require((SSHRD_BIN / 'img4').is_file(), f'missing {SSHRD_BIN / "img4"}')
     src_ibss = LOCAL_RAMDISK / 'iBSS.img4'
     src_ibec = LOCAL_RAMDISK / 'iBEC.img4'
-    firmware.require(src_ibss.is_file() and src_ibec.is_file(), f'missing local 12.3.1 iBSS/iBEC in {LOCAL_RAMDISK}')
+    if not (src_ibss.is_file() and src_ibec.is_file()):
+        fallback_ibss = work_dir / 'iBSS.n112.img4'
+        fallback_ibec = work_dir / 'iBEC.n112.14G60.img4'
+        if fallback_ibss.is_file() and fallback_ibec.is_file():
+            src_ibss, src_ibec = fallback_ibss, fallback_ibec
+    firmware.require(
+        src_ibss.is_file() and src_ibec.is_file(),
+        f'missing decrypted 12.3.1 iBSS.img4/iBEC.img4 in {LOCAL_RAMDISK}; '
+        '请将设备进入 DFU 后运行 ./ipod7-ios10.sh decrypt-iboot（或手动放入 resources/ramdisk/）'
+    )
 
     work_dir.mkdir(parents=True, exist_ok=True)
     im4m = _ensure_im4m(work_dir / 'IM4M')
