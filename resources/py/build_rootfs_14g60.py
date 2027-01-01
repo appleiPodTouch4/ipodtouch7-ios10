@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import zipfile
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -14,13 +15,19 @@ ROOT = Path(__file__).resolve().parents[2]
 LAB_DMG = ROOT / 'port/system-lab-01/N112-14G60-rootfs-only.dmg'
 STAGE_ROOTFS = ROOT / 'port/N112AP/rootfs'
 JETSAM_SRC = ROOT / 'port/N112AP/review/System/Library/LaunchDaemons/com.apple.jetsamproperties.N112.plist'
+D10_IPSW = ROOT / 'ipsw/iPhone_7_10.3.3_14G60_Restore.ipsw'
+N112_12_IPSW = ROOT / 'ipsw/iPodtouch_12.3.1_16F8202_Restore.ipsw'
+
+
+def _largest_dmg_member(ipsw_path: Path) -> str:
+    with zipfile.ZipFile(ipsw_path) as z:
+        dmgs = [i for i in z.infolist() if i.filename.endswith('.dmg') and not Path(i.filename).name.startswith('._')]
+        firmware.require(bool(dmgs), f'no rootfs DMG in {ipsw_path}')
+        return max(dmgs, key=lambda i: i.file_size).filename
 
 
 def build_rootfs(out_dmg: Path, use_sudo: bool = False) -> dict:
     """Create a compressed, asr-scanned RootFS DMG with N112AP staged configs and 0:0 ownership."""
-    firmware.require(LAB_DMG.is_file(), f'missing {LAB_DMG}')
-    firmware.require(STAGE_ROOTFS.is_dir(), f'missing {STAGE_ROOTFS}')
-    firmware.require(JETSAM_SRC.is_file(), f'missing {JETSAM_SRC}')
     out_dmg.parent.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory() as td:
@@ -29,9 +36,18 @@ def build_rootfs(out_dmg: Path, use_sudo: bool = False) -> dict:
         mnt = tdir / 'mnt'
         mnt.mkdir()
 
-        # Convert lab DMG to read-write UDRW
+        if LAB_DMG.is_file():
+            src_dmg = LAB_DMG
+        else:
+            firmware.require(D10_IPSW.is_file(), f'missing {LAB_DMG} and fallback {D10_IPSW}')
+            member = _largest_dmg_member(D10_IPSW)
+            src_dmg = tdir / 'd10_base.dmg'
+            with zipfile.ZipFile(D10_IPSW) as z, open(src_dmg, 'wb') as out_f:
+                shutil.copyfileobj(z.open(member), out_f, 1024 * 1024)
+
+        # Convert base DMG to read-write UDRW
         subprocess.run([
-            'hdiutil', 'convert', str(LAB_DMG),
+            'hdiutil', 'convert', str(src_dmg),
             '-format', 'UDRW', '-o', str(rw_dmg)
         ], check=True)
 
@@ -66,18 +82,40 @@ def build_rootfs(out_dmg: Path, use_sudo: bool = False) -> dict:
             mounted = True
 
             copied = []
-            # Copy all staged N112AP rootfs files
-            for src in sorted(STAGE_ROOTFS.rglob('*')):
-                if not src.is_file():
-                    continue
-                rel = src.relative_to(STAGE_ROOTFS)
-                priv_mkdir_copy(src, mnt / rel)
-                copied.append(str(rel))
+            # Copy all staged N112AP rootfs files if available
+            if STAGE_ROOTFS.is_dir():
+                for src in sorted(STAGE_ROOTFS.rglob('*')):
+                    if not src.is_file():
+                        continue
+                    rel = src.relative_to(STAGE_ROOTFS)
+                    priv_mkdir_copy(src, mnt / rel)
+                    copied.append(str(rel))
 
-            # Copy N112 jetsamproperties
+            # Copy N112 jetsamproperties (from staged review or extracted directly from 12.3.1 IPSW)
             jetsam_rel = 'System/Library/LaunchDaemons/com.apple.jetsamproperties.N112.plist'
-            priv_mkdir_copy(JETSAM_SRC, mnt / jetsam_rel)
-            copied.append(jetsam_rel)
+            if JETSAM_SRC.is_file():
+                priv_mkdir_copy(JETSAM_SRC, mnt / jetsam_rel)
+                copied.append(jetsam_rel)
+            elif N112_12_IPSW.is_file():
+                n12_dmg = tdir / 'n12_base.dmg'
+                n12_mnt = tdir / 'mnt_n12'
+                n12_mnt.mkdir()
+                member12 = _largest_dmg_member(N112_12_IPSW)
+                with zipfile.ZipFile(N112_12_IPSW) as z12, open(n12_dmg, 'wb') as out12:
+                    shutil.copyfileobj(z12.open(member12), out12, 1024 * 1024)
+                n12_mounted = False
+                try:
+                    subprocess.run([
+                        'hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen',
+                        '-mountpoint', str(n12_mnt), str(n12_dmg)
+                    ], check=True)
+                    n12_mounted = True
+                    if (n12_mnt / jetsam_rel).is_file():
+                        priv_mkdir_copy(n12_mnt / jetsam_rel, mnt / jetsam_rel)
+                        copied.append(jetsam_rel)
+                finally:
+                    if n12_mounted:
+                        subprocess.run(['hdiutil', 'detach', str(n12_mnt), '-force'], check=False)
         finally:
             if mounted:
                 subprocess.run(['hdiutil', 'detach', str(mnt), '-force'], check=False)

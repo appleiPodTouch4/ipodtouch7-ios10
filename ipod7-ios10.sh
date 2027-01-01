@@ -252,7 +252,7 @@ cmd_build() {
         if [[ "$reuse_rootfs" -eq 1 ]]; then
             extra+=(--reuse-rootfs)
         fi
-        python3 "$ROOT/resources/py/build_turdus_ipsw.py" "${extra[@]}"
+        python3 "$ROOT/resources/py/build_turdus_ipsw.py" ${extra[@]+"${extra[@]}"}
     else
         echo "[2/2] 跳过完整 IPSW 打包（如需同时生成 IPSW 请追加 --ipsw）。"
     fi
