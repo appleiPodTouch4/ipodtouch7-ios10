@@ -36,13 +36,21 @@ ensure_python() {
 
 find_sshpass() {
     local cand
-    for cand in \
-        "$ROOT/bin/macos/arm64/sshpass" \
-        "$ROOT/bin/macos/sshpass" \
-        "$(command -v sshpass 2>/dev/null || true)" \
-        /opt/homebrew/bin/sshpass \
-        /usr/local/bin/sshpass; do
-        if [[ -n "$cand" && -x "$cand" ]]; then
+    local arch
+    arch="$(uname -m)"
+    local cands=()
+    if [[ "$arch" == "arm64" ]]; then
+        cands+=("$ROOT/bin/macos/arm64/sshpass" "$ROOT/bin/macos/sshpass")
+    else
+        cands+=("$ROOT/bin/macos/sshpass")
+    fi
+    cands+=(
+        "$(command -v sshpass 2>/dev/null || true)"
+        /opt/homebrew/bin/sshpass
+        /usr/local/bin/sshpass
+    )
+    for cand in "${cands[@]}"; do
+        if [[ -n "$cand" && -x "$cand" ]] && "$cand" -V >/dev/null 2>&1; then
             echo "$cand"
             return 0
         fi
@@ -332,7 +340,7 @@ cmd_inject() {
 
     local sshpass_bin
     sshpass_bin="$(find_sshpass)" || {
-        echo "[ERR] 未找到 sshpass（请确认 $ROOT/bin/macos/arm64/sshpass 存在）。" >&2
+        echo "[ERR] 未找到兼容当前架构 ($(uname -m)) 的 sshpass（请确认 $ROOT/bin/macos/sshpass 存在）。" >&2
         exit 1
     }
 
