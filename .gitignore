@@ -5,6 +5,7 @@ __pycache__/
 *.py[cod]
 *.swp
 .irecovery
+restore.sh
 
 # 官方固件 / 镜像 / 构建缓存与输出
 ipsw/
