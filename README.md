@@ -81,7 +81,7 @@
 ### 5. 伪激活设备
 确保设备处于SSH Ramdisk下 执行
 ```bash
-./ipod7-ios10.sh ramdisk
+./ipod7-ios10.sh hacktivate
 ```
 该步骤会自动完成：
 - 提取当前本机com.apple.MobileGestalt.plist
