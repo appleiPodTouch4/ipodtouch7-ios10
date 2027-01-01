@@ -230,6 +230,15 @@ cmd_build() {
         esac
     done
 
+    if [[ ! -f "$ROOT/resources/ramdisk/iBSS.img4" || ! -f "$ROOT/resources/ramdisk/iBEC.img4" ]] && \
+       [[ ! -f "$WORK/iBSS.n112.img4" || ! -f "$WORK/iBEC.n112.14G60.img4" ]]; then
+        echo "[ERR] 缺少已解密的 12.3.1 iBSS.img4 / iBEC.img4（resources/ramdisk/）。" >&2
+        echo "      请任选以下方式后再执行 ./ipod7-ios10.sh build：" >&2
+        echo "      1) 将设备手动进入 DFU 模式并执行: ./ipod7-ios10.sh decrypt-iboot" >&2
+        echo "      2) 将已有的 12.3.1 iBSS.img4 / iBEC.img4 复制到 resources/ramdisk/ 目录" >&2
+        exit 1
+    fi
+
     echo "[1/2] 构建并校验 12.3.1 iBSS/iBEC + N112AP DeviceTree + SEPless 10.3.3 KernelCache..."
     if [[ -n "$custom_boot_args" ]]; then
         python3 "$ROOT/resources/py/build_ibec_boot.py" --work-dir "$WORK" --boot-args "$custom_boot_args"
