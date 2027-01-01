@@ -34,7 +34,7 @@ def inspect(manifest, restore):
 
 def inspect_inputs():
     records = {}
-    for file in sorted(ROOT.glob('*.ipsw')):
+    for file in sorted((ROOT / 'ipsw').glob('*.ipsw')) or sorted(ROOT.glob('*.ipsw')):
         with zipfile.ZipFile(file) as archive:
             for name in ['BuildManifest.plist','Restore.plist']:
                 require(archive.namelist().count(name)==1, 'missing or duplicate '+name)

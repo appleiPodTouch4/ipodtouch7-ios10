@@ -84,7 +84,7 @@ def check_role(label, row, identity, z, full):
 
 
 def sources(full):
-    for path in ROOT.glob('*.ipsw'):
+    for path in list((ROOT / 'ipsw').glob('*.ipsw')) or list(ROOT.glob('*.ipsw')):
         regular(path)
     ids = inspect_inputs()
     images = load(regular(REPORT/'images.json'))

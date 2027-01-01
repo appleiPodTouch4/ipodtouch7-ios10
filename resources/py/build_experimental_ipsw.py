@@ -15,8 +15,8 @@ import zipfile
 from firmware import ROOT, SOURCES, require, sha
 
 OUT=ROOT/'dist/iPod9,1_10.3.3_14G60_experimental.ipsw'
-BASE=ROOT/'iPodtouch_12.3.1_16F8202_Restore.ipsw'
-D10=ROOT/'iPhone_7_10.3.3_14G60_Restore.ipsw'
+BASE=ROOT/'ipsw/iPodtouch_12.3.1_16F8202_Restore.ipsw'
+D10=ROOT/'ipsw/iPhone_7_10.3.3_14G60_Restore.ipsw'
 LAB=ROOT/'port/system-lab-01/N112-14G60-rootfs-only.dmg'
 KIT=ROOT/'port/drivers-14G60/libN112Drivers.a'
 DOC=ROOT/'驱动移植情况.md'

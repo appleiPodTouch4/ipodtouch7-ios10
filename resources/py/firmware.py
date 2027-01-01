@@ -217,7 +217,7 @@ def read_component(z, identity, key, tag):
 
 def inventory():
     summary = {}
-    for file in sorted(ROOT.glob('*.ipsw')):
+    for file in sorted((ROOT / 'ipsw').glob('*.ipsw')) or sorted(ROOT.glob('*.ipsw')):
         with zipfile.ZipFile(file) as z:
             m = plistlib.loads(z.read('BuildManifest.plist'))
             build = m['ProductBuildVersion']
