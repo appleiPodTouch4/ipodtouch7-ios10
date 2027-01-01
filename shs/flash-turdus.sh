@@ -165,7 +165,7 @@ check_dfu() {
             local pwnd
             pwnd="$("$irec" -q 2>/dev/null | awk '/^PWND:/ {print $2}' || true)"
             if [[ -n "$pwnd" ]]; then
-                echo "[WARN] 检测到设备当前处于已被 pwn 的 DFU 模式 (PWND: $pwnd，例如刚执行过 gaster / decrypt-iboot)。" >&2
+                echo "[WARN] 检测到设备当前处于已被 pwn 的 DFU 模式 (PWND: ${pwnd}，例如刚执行过 gaster / decrypt-iboot)。" >&2
                 echo "[WARN] turdusra1n 需要干净的原生 DFU 模式，否则会报 ERROR_CODE: 15 (unknown pwned DFU)。" >&2
                 echo "[INFO] 请手动重新进入干净的 DFU 模式（长按电源键 + 音量减键约 8 秒黑屏后，松开电源键继续按住音量减键约 8 秒），" >&2
                 echo "       然后再重新执行 ./ipod7-ios10.sh flash。" >&2
