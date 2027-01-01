@@ -78,7 +78,18 @@
 - 注入适配 10.3.3 的 `BlueTool` 与修补版 `BTServer`
 - 禁用 `biometrickitd`（去除“无法激活 Touch ID”弹窗），移走 iPhone 专属 App（保留 `MobileSMS.app` / iMessage）并清理 `LaunchServices` / `IconsCache` 缓存（如需跳过清理可附加 `--no-clean`）
 
-### 5. 引导进入 iOS 10.3.3 桌面
+### 5. 伪激活设备
+确保设备处于SSH Ramdisk下 执行
+```bash
+./ipod7-ios10.sh ramdisk
+```
+该步骤会自动完成：
+- 提取当前本机com.apple.MobileGestalt.plist
+- 加入伪激活键值
+- 传回至/mnt1/com.apple.MobileGestalt.plist
+- 复制到/mnt2里的com.apple.MobileGestalt.plist原目录
+
+### 6. 引导进入 iOS 10.3.3 桌面
 手动将设备进入 **DFU 模式** 后执行：
 ```bash
 ./ipod7-ios10.sh boot

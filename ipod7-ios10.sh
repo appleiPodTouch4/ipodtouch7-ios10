@@ -362,6 +362,18 @@ cmd_inject() {
         root@localhost
     )
 
+    local scp_cmd=(
+        "$sshpass_bin" -p alpine scp
+    )
+    if scp -O 2>&1 | grep -qv 'illegal option'; then
+        scp_cmd+=(-O)
+    fi
+    scp_cmd+=(
+        -o StrictHostKeyChecking=no
+        -o UserKnownHostsFile=/dev/null
+        -o ProxyCommand="python3 $proxy_py"
+    )
+
     echo "[1/5] 连接 SSHRD，挂载 $ROOTFS_DEV (/mnt1) 并准备非加密 SEPless Data 分区 ($DATA_DEV -> /mnt2)..."
     local need_var_init=0
     local mount_out
@@ -540,6 +552,82 @@ echo "[OK] 驱动注入完成，/mnt1 与 /mnt2 已安全卸载！"
     fi
 }
 
+init_sshrd_conn() {
+    local sshpass_bin
+    sshpass_bin="$(find_sshpass)" || {
+        echo "[ERR] 未找到兼容当前架构 ($(uname -m)) 的 sshpass（请确认 $ROOT/bin/macos/sshpass 存在）。" >&2
+        return 1
+    }
+
+    SSHRD_TMP_DIR="$(mktemp -d /tmp/ipod7_sshrd.XXXXXX)"
+    local proxy_py="$SSHRD_TMP_DIR/sshrd_proxy.py"
+    ensure_proxy "$proxy_py"
+
+    SSH_CMD=(
+        "$sshpass_bin" -p alpine ssh
+        -o StrictHostKeyChecking=no
+        -o UserKnownHostsFile=/dev/null
+        -o ProxyCommand="python3 $proxy_py"
+        root@localhost
+    )
+
+    SCP_CMD=("$sshpass_bin" -p alpine scp)
+    if scp -O 2>&1 | grep -qv 'illegal option'; then
+        SCP_CMD+=(-O)
+    fi
+    SCP_CMD+=(
+        -o StrictHostKeyChecking=no
+        -o UserKnownHostsFile=/dev/null
+        -o ProxyCommand="python3 $proxy_py"
+    )
+}
+
+cmd_hacktivate() {
+    local rootfs_dev="${ROOTFS_DEV:-/dev/disk0s1s1}"
+    local data_dev="${DATA_DEV:-/dev/disk0s1s3}"
+    local mg_rel="containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist"
+    local local_plist="/tmp/com.apple.MobileGestalt.plist"
+
+    local -a SSH_CMD=()
+    local -a SCP_CMD=()
+    local SSHRD_TMP_DIR=""
+    init_sshrd_conn
+    trap '[[ -n "${SSHRD_TMP_DIR:-}" ]] && rm -rf "$SSHRD_TMP_DIR"' EXIT
+
+    echo "[1/6] 挂载磁盘"
+    "${SSH_CMD[@]}" "
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+set -e
+mkdir -p /mnt1 /mnt2
+/sbin/mount | grep -q ' on /mnt1 ' || /sbin/mount_apfs '$rootfs_dev' /mnt1
+/sbin/mount | grep -q ' on /mnt2 ' || /sbin/mount_apfs '$data_dev' /mnt2
+"
+
+    echo "[2/6] 备份并提取 com.apple.MobileGestalt.plist"
+    "${SSH_CMD[@]}" "cp '/mnt2/$mg_rel' '/mnt2/$mg_rel.bak'"
+    rm -f "$local_plist"
+    "${SCP_CMD[@]}" "root@localhost:/mnt2/$mg_rel" "$local_plist"
+    if [[ ! -f "$local_plist" ]]; then
+        echo "[ERR] 提取 com.apple.MobileGestalt.plist 失败" >&2
+        return 1
+    fi
+
+    echo "[3/6] 添加键值"
+    /usr/libexec/PlistBuddy -c "Print :CacheExtra" "$local_plist" >/dev/null 2>&1 || \
+        /usr/libexec/PlistBuddy -c "Add :CacheExtra dict" "$local_plist"
+    /usr/libexec/PlistBuddy -c "Add :CacheExtra:a6vjPkzcRjrsXmniFsm0dg bool true" "$local_plist" 2>/dev/null || \
+        /usr/libexec/PlistBuddy -c "Set :CacheExtra:a6vjPkzcRjrsXmniFsm0dg true" "$local_plist"
+
+    echo "[4/6] 写到 /mnt1/com.apple.MobileGestalt.plist"
+    "${SCP_CMD[@]}" "$local_plist" "root@localhost:/mnt1/com.apple.MobileGestalt.plist"
+
+    echo "[5/6] 同步到 /mnt2"
+    "${SSH_CMD[@]}" "rm -f '/mnt2/$mg_rel' && cp /mnt1/com.apple.MobileGestalt.plist '/mnt2/$mg_rel'"
+
+    echo "[6/6] 取消挂载"
+    "${SSH_CMD[@]}" "/sbin/umount /mnt2; /sbin/umount /mnt1"
+}
+
 cmd_boot() {
     exec "$ROOT/shs/boot-ibec.sh" "$@"
 }
@@ -567,6 +655,7 @@ case "$SUBCMD" in
     flash) ensure_python; cmd_flash "$@" ;;
     ramdisk) cmd_ramdisk "$@" ;;
     inject) ensure_python; cmd_inject "$@" ;;
+    hacktivate) cmd_hacktivate "$@" ;;
     boot) ensure_python; cmd_boot "$@" ;;
     clean-tmp) cmd_clean_tmp "$@" ;;
     *)
