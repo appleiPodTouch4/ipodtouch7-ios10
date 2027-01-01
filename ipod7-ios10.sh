@@ -167,6 +167,8 @@ check_driver_assets() {
         "$WORK/N112_MT/CameraSetup.plist"
         "$WORK/N112_MT/AVCaptureSession.plist"
         "$WORK/var_14g60.tar"
+        "$WORK/N112.mtprops"
+        "$WORK/AudioTunings_N112"
     )
     for p in "${assets[@]}"; do
         if [[ -e "$p" ]]; then
@@ -415,7 +417,7 @@ echo "[OK] /mnt2 初始 /private/var 目录结构已写入。"
 '
     fi
 
-    echo "[2/5] 注入 Wi-Fi 固件 (BCM43452 / baccus-2)..."
+    echo "[2/5] 注入 Wi-Fi 固件、多点触控固件 (N112.mtprops) 与音频调音配置..."
     tar -C "$WORK/wifi_n112" -cf - C-43452__s-A3 baccus-2-PlatformConfig.plist | \
         "${ssh_cmd[@]}" '
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -425,6 +427,32 @@ tar -C /mnt1/usr/share/firmware/wifi -xf -
 chmod -R a+rX /mnt1/usr/share/firmware/wifi/C-43452__s-A3
 chmod 0644 /mnt1/usr/share/firmware/wifi/baccus-2-PlatformConfig.plist
 '
+    cat "$WORK/N112.mtprops" | \
+        "${ssh_cmd[@]}" '
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+set -e
+mkdir -p /mnt1/usr/share/firmware/multitouch
+cat > /mnt1/usr/share/firmware/multitouch/N112.mtprops
+chmod 0644 /mnt1/usr/share/firmware/multitouch/N112.mtprops
+'
+    tar -C "$WORK/AudioTunings_N112" -cf - . | \
+        "${ssh_cmd[@]}" '
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+set -e
+mkdir -p /mnt1/Library/Audio/Tunings/N112
+tar -C /mnt1/Library/Audio/Tunings/N112 -xf -
+chmod -R a+rX /mnt1/Library/Audio/Tunings/N112
+'
+    if [[ -d "$WORK/ACTFramework_N112" ]]; then
+        tar -C "$WORK/ACTFramework_N112" -cf - . | \
+            "${ssh_cmd[@]}" '
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+set -e
+mkdir -p /mnt1/System/Library/PrivateFrameworks/ACTFramework.framework/N112
+tar -C /mnt1/System/Library/PrivateFrameworks/ACTFramework.framework/N112 -xf -
+chmod -R a+rX /mnt1/System/Library/PrivateFrameworks/ACTFramework.framework/N112
+'
+    fi
 
     echo "[3/5] 注入双摄 MediaToolbox 配置与 12.3.1 H9ISP 固件 (adc-dionysus.bin.gz)..."
     tar -C "$WORK/N112_MT" -cf - . | \

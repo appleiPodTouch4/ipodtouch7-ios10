@@ -113,6 +113,17 @@ def build_rootfs(out_dmg: Path, use_sudo: bool = False) -> dict:
                     if (n12_mnt / jetsam_rel).is_file():
                         priv_mkdir_copy(n12_mnt / jetsam_rel, mnt / jetsam_rel)
                         copied.append(jetsam_rel)
+                    mtprops_rel = 'usr/share/firmware/multitouch/N112.mtprops'
+                    if (n12_mnt / mtprops_rel).is_file():
+                        priv_mkdir_copy(n12_mnt / mtprops_rel, mnt / mtprops_rel)
+                        copied.append(mtprops_rel)
+                    tunings_root = n12_mnt / 'Library/Audio/Tunings/N112'
+                    if tunings_root.is_dir():
+                        for src_t in sorted(tunings_root.rglob('*')):
+                            if src_t.is_file():
+                                rel_t = src_t.relative_to(n12_mnt)
+                                priv_mkdir_copy(src_t, mnt / rel_t)
+                                copied.append(str(rel_t))
                 finally:
                     if n12_mounted:
                         subprocess.run(['hdiutil', 'detach', str(n12_mnt), '-force'], check=False)

@@ -220,6 +220,9 @@ def build_drivers(work_dir: Path = WORK_DIR) -> dict:
     btserver_dst = work_dir / 'BTServer.10patched'
     mt_dst = work_dir / 'N112_MT'
     var_tar_dst = work_dir / 'var_14g60.tar'
+    mtprops_dst = work_dir / 'N112.mtprops'
+    audio_tunings_dst = work_dir / 'AudioTunings_N112'
+    act_dst = work_dir / 'ACTFramework_N112'
 
     with tempfile.TemporaryDirectory(prefix='ipod7_drv_') as td:
         tdir = Path(td)
@@ -261,6 +264,25 @@ def build_drivers(work_dir: Path = WORK_DIR) -> dict:
 
             shutil.copytree(m12 / 'System/Library/Frameworks/MediaToolbox.framework/N112', mt_cache_12)
 
+            src_mtprops = m12 / 'usr/share/firmware/multitouch/N112.mtprops'
+            firmware.require(src_mtprops.is_file(), f'missing 12.3.1 touch firmware: {src_mtprops}')
+            shutil.copy2(src_mtprops, mtprops_dst)
+            print('[OK] 已提取多点触控固件 (N112.mtprops)')
+
+            src_audio_tunings = m12 / 'Library/Audio/Tunings/N112'
+            firmware.require(src_audio_tunings.is_dir(), f'missing 12.3.1 audio tunings: {src_audio_tunings}')
+            if audio_tunings_dst.exists():
+                shutil.rmtree(audio_tunings_dst)
+            shutil.copytree(src_audio_tunings, audio_tunings_dst)
+            print('[OK] 已提取 N112 音频调音配置 (AudioTunings_N112)')
+
+            src_act = m12 / 'System/Library/PrivateFrameworks/ACTFramework.framework/N112'
+            if src_act.is_dir():
+                if act_dst.exists():
+                    shutil.rmtree(act_dst)
+                shutil.copytree(src_act, act_dst)
+                print('[OK] 已提取 N112 ACTFramework 配置 (ACTFramework_N112)')
+
         # 2) 10.3.3 D10 IPSW: BTServer + D10 MediaToolbox
         with _mount_ipsw_rootfs(IPSW_D10, tdir, 'd10_10') as m10:
             src_bts = m10 / 'usr/sbin/BTServer'
@@ -294,6 +316,9 @@ def build_drivers(work_dir: Path = WORK_DIR) -> dict:
         'btserver': str(btserver_dst),
         'mediatoolbox_dir': str(mt_dst),
         'var_template': str(var_tar_dst),
+        'mtprops': str(mtprops_dst),
+        'audio_tunings_dir': str(audio_tunings_dst),
+        'act_dir': str(act_dst),
     }
 
 
