@@ -3,7 +3,6 @@ set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 WORK="$ROOT/.work/ibec-14G60"
-REVIEW_MT="$ROOT/port/N112AP/review/System/Library/Frameworks/MediaToolbox.framework/N112"
 DATA_DEV="${DATA_DEV:-/dev/disk0s1s3}"
 ROOTFS_DEV="${ROOTFS_DEV:-/dev/disk0s1s1}"
 VENV_DIR="${VENV_DIR:-$ROOT/.venv}"
@@ -63,6 +62,7 @@ iPod touch 7 (N112AP) · iOS 10.3.3 (14G60) 一站式构建 / 刷入 / 驱动注
   build-ramdisk [选项]    (需先手动进 DFU) 自动构建完整 12.3.1 本地 SSH Ramdisk 到 resources/ramdisk/dist/
     --skip-iboot          复用已存在的 iBSS.img4/iBEC.img4，离线重建其余 Ramdisk 镜像
   decrypt-iboot           (需先手动进 DFU) 仅解密生成 resources/ramdisk/dist/{iBSS,iBEC}.img4
+  build-drivers           从 ipsw/ 官方固件自动提取并修补全部 N112 用户态驱动（Wi-Fi / 双摄 / 蓝牙）
   build [选项]            制作引导固件包（可选同时构建可刷入的定制 IPSW）
     --ipsw                额外构建 dist/iPod9,1_10.3.3_14G60_turdus.ipsw
     --reuse-rootfs        构建 IPSW 时复用已有 rootfs DMG（加快二次打包）
@@ -156,8 +156,8 @@ check_driver_assets() {
         "$WORK/CameraSetup.n112.plist"
         "$WORK/BlueTool.10compat"
         "$WORK/BTServer.10patched"
-        "$REVIEW_MT/CameraSetup.plist"
-        "$REVIEW_MT/AVCaptureSession.plist"
+        "$WORK/N112_MT/CameraSetup.plist"
+        "$WORK/N112_MT/AVCaptureSession.plist"
     )
     for p in "${assets[@]}"; do
         if [[ -e "$p" ]]; then
@@ -192,7 +192,7 @@ cmd_check() {
     fi
 
     echo "=== 3. 检查用户态驱动注入资产 ==="
-    check_driver_assets || echo "  [INFO] 部分驱动资产尚未生成（首次部署前请准备好 .work/ibec-14G60/ 资产）"
+    check_driver_assets || echo "  [INFO] 部分用户态驱动资产尚未生成（可运行 ./ipod7-ios10.sh build-drivers，或在 inject 时自动生成）"
 
     echo "=== 4. 检查本地 Ramdisk (resources/ramdisk/dist) ==="
     "$ROOT/shs/boot-ramdisk.sh" --check || echo "  [INFO] 缺少本地 ramdisk 产物；请先手动进 DFU 运行 ./ipod7-ios10.sh build-ramdisk"
@@ -208,6 +208,11 @@ cmd_check() {
 cmd_build_ramdisk() {
     echo "[INFO] 调用 shs/build-ramdisk.sh 构建本地 12.3.1 SSH Ramdisk..."
     exec "$ROOT/shs/build-ramdisk.sh" "$@"
+}
+
+cmd_build_drivers() {
+    echo "[INFO] 正在从 ipsw/ 中的官方固件提取并构建 N112AP 全部用户态驱动..."
+    python3 "$ROOT/resources/py/build_drivers.py" --work-dir "$WORK" "$@"
 }
 
 cmd_decrypt_iboot() {
@@ -316,10 +321,14 @@ cmd_inject() {
     done
 
     echo "[INFO] 检查本地用户态驱动资产..."
-    check_driver_assets || {
-        echo "[ERR] 缺少必要驱动资产，请确认 .work/ibec-14G60/ 与 port/N112AP/review/ 完整。" >&2
-        exit 1
-    }
+    if ! check_driver_assets; then
+        echo "[INFO] 检测到用户态驱动资产尚未生成，正在自动调用 build_drivers.py 生成..."
+        cmd_build_drivers
+        check_driver_assets || {
+            echo "[ERR] 自动生成后仍缺少必要驱动资产，请检查 ipsw/ 中的三份官方 IPSW 是否齐全。" >&2
+            exit 1
+        }
+    fi
 
     local sshpass_bin
     sshpass_bin="$(find_sshpass)" || {
@@ -333,20 +342,6 @@ cmd_inject() {
 
     local proxy_py="$tmp_dir/sshrd_proxy.py"
     ensure_proxy "$proxy_py"
-
-    # 准备含前摄 hdrSupported=True 与完整 N112 GNRParameters 的 MediaToolbox 配置目录
-    mkdir -p "$tmp_dir/N112_MT"
-    cp -a "$REVIEW_MT/"*.plist "$tmp_dir/N112_MT/"
-    cp -f "$WORK/CameraSetup.n112.plist" "$tmp_dir/N112_MT/CameraSetup.plist"
-    python3 -c "
-import plistlib, sys
-p = sys.argv[1]
-d = plistlib.loads(open(p, 'rb').read())
-for dev in d.get('AVCaptureDevices', []):
-    if dev.get('position') == 2:
-        dev['hdrSupported'] = True
-open(p, 'wb').write(plistlib.dumps(d, fmt=plistlib.FMT_BINARY))
-" "$tmp_dir/N112_MT/AVCaptureSession.plist"
 
     local ssh_cmd=(
         "$sshpass_bin" -p alpine ssh
@@ -382,7 +377,7 @@ chmod 0644 /mnt1/usr/share/firmware/wifi/baccus-2-PlatformConfig.plist
 '
 
     echo "[3/5] 注入双摄 MediaToolbox 配置与 12.3.1 H9ISP 固件 (adc-dionysus.bin.gz)..."
-    tar -C "$tmp_dir/N112_MT" -cf - . | \
+    tar -C "$WORK/N112_MT" -cf - . | \
         "${ssh_cmd[@]}" '
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 set -e
@@ -489,6 +484,7 @@ case "$SUBCMD" in
     check) ensure_python; cmd_check "$@" ;;
     build-ramdisk) cmd_build_ramdisk "$@" ;;
     decrypt-iboot) cmd_decrypt_iboot "$@" ;;
+    build-drivers) ensure_python; cmd_build_drivers "$@" ;;
     build) ensure_python; cmd_build "$@" ;;
     flash) ensure_python; cmd_flash "$@" ;;
     ramdisk) cmd_ramdisk "$@" ;;

@@ -28,7 +28,7 @@
 根目录提供整合脚本 [`ipod7-ios10.sh`](ipod7-ios10.sh)，涵盖**前置准备 → 环境检查 → 固件制作 → 刷入 → 本地 Ramdisk 引导与驱动注入 → 引导启动**全流程：
 
 ### 0. 首次克隆前置准备（必读）
-由于官方固件与生成的 Apple 引导镜像体积较大且涉及版权，仓库默认忽略 `ipsw/` 与 `resources/ramdisk/dist/`（构建 Ramdisk 所需的 `0x8010.shsh2`、`bootlogo.im4p`、`ssh.tar.gz` 已内置在 `resources/ramdisk/`）。全新 `git clone` 后请先完成以下两步：
+由于官方固件、生成的 Apple 引导镜像与用户态驱动二进制涉及版权且体积较大，仓库默认忽略 `ipsw/`、`.work/` 与 `resources/ramdisk/dist/`（构建 Ramdisk 所需的 `0x8010.shsh2`、`bootlogo.im4p`、`ssh.tar.gz` 已内置在 `resources/ramdisk/`，驱动则由脚本自动从官方 IPSW 提取修补）。全新 `git clone` 后请先完成以下两步：
 
 1. **放入官方源 IPSW 到 `ipsw/` 目录**：
    - `ipsw/iPhone_7_10.3.3_14G60_Restore.ipsw`
@@ -68,7 +68,7 @@
 ```bash
 ./ipod7-ios10.sh ramdisk
 ```
-等待约 10～15 秒进入 Ramdisk 后，执行驱动注入（自动通过 `usbmuxd` 直连 SSH，无需手动开 `iproxy`，且**不会触碰 `MobileGestalt.plist`**）：
+等待约 10～15 秒进入 Ramdisk 后，执行驱动注入（若尚未生成用户态驱动，脚本会自动调用 `resources/py/build_drivers.py` 从 `ipsw/` 提取并修补全部驱动；也可提前离线执行 `./ipod7-ios10.sh build-drivers` 预生成）。脚本自动通过 `usbmuxd` 直连 SSH，无需手动开 `iproxy`，且**不会触碰 `MobileGestalt.plist`**：
 ```bash
 ./ipod7-ios10.sh inject
 ```
@@ -93,6 +93,7 @@
   - [`resources/py/build_devicetree.py`](resources/py/build_devicetree.py)：12.3.1 N112AP 设备树转换（`pmgr`、`dart-*`、`apcie`、TriStar2/USB、`isp sensor-type`）。
   - [`resources/py/build_ibec_boot.py`](resources/py/build_ibec_boot.py)：打包并严格校验 12.3.1 iBSS + iBEC + DeviceTree + SEPless 10.3.3 KernelCache `img4` 引导包。
   - [`resources/py/build_turdus_ipsw.py`](resources/py/build_turdus_ipsw.py)：以 12.3.1 IPSW 为外壳封装可刷入的 10.3.3 定制 IPSW。
+  - [`resources/py/build_drivers.py`](resources/py/build_drivers.py)：从 `ipsw/` 中的三份官方 IPSW 自动提取并修补全部 N112AP 用户态驱动（Wi-Fi 固件与 `baccus-2-PlatformConfig.plist`、12.3.1 `adc-dionysus.bin.gz`、10.3.3 兼容重签名 `BlueTool`、`N112AP` 修补版 `BTServer` 及合成的 `N112 MediaToolbox` 相机配置）。
 - **独立底层脚本**（均已被 `ipod7-ios10.sh` 整合，仍可单独调用）：
   - [`shs/boot-ibec.sh`](shs/boot-ibec.sh)：使用本地 `bin/macos/{gaster,irecovery}` + 12.3.1 iBSS/iBEC 直接引导脚本。
   - [`shs/build-ramdisk.sh`](shs/build-ramdisk.sh)：使用本地 `bin/macos/*` 与 `resources/ramdisk/` 素材自动构建 12.3.1 SSH Ramdisk 到 `resources/ramdisk/dist/`。
