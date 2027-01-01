@@ -15,8 +15,8 @@ from kernel_port.kext_port import build_kernelcache  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SSHRD_BIN = ROOT / 'bin/macos'
-LOCAL_RAMDISK = ROOT / 'resources/ramdisk'
-LOCAL_SHSH = ROOT / 'resources/shsh/0x8010.shsh2'
+LOCAL_RAMDISK = ROOT / 'resources/ramdisk/dist'
+LOCAL_SHSH = ROOT / 'resources/ramdisk/0x8010.shsh2'
 WORK_DIR = ROOT / '.work/ibec-14G60'
 
 DEFAULT_BOOT_ARGS = (
@@ -206,7 +206,7 @@ def build_bundle(work_dir: Path = WORK_DIR, boot_args: str = DEFAULT_BOOT_ARGS) 
     firmware.require(
         src_ibss.is_file() and src_ibec.is_file(),
         f'missing decrypted 12.3.1 iBSS.img4/iBEC.img4 in {LOCAL_RAMDISK}; '
-        '请将设备进入 DFU 后运行 ./ipod7-ios10.sh decrypt-iboot（或手动放入 resources/ramdisk/）'
+        '请将设备进入 DFU 后运行 ./ipod7-ios10.sh build-ramdisk（或 ./ipod7-ios10.sh decrypt-iboot）'
     )
 
     work_dir.mkdir(parents=True, exist_ok=True)

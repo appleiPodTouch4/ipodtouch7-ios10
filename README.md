@@ -28,20 +28,20 @@
 根目录提供整合脚本 [`ipod7-ios10.sh`](ipod7-ios10.sh)，涵盖**前置准备 → 环境检查 → 固件制作 → 刷入 → 本地 Ramdisk 引导与驱动注入 → 引导启动**全流程：
 
 ### 0. 首次克隆前置准备（必读）
-由于官方固件与已解密的 Apple 引导镜像体积较大且涉及版权，仓库默认忽略 `ipsw/` 与 `resources/ramdisk/*.img4`。全新 `git clone` 后请先完成以下两步：
+由于官方固件与生成的 Apple 引导镜像体积较大且涉及版权，仓库默认忽略 `ipsw/` 与 `resources/ramdisk/dist/`（构建 Ramdisk 所需的 `0x8010.shsh2`、`bootlogo.im4p`、`ssh.tar.gz` 已内置在 `resources/ramdisk/`）。全新 `git clone` 后请先完成以下两步：
 
 1. **放入官方源 IPSW 到 `ipsw/` 目录**：
    - `ipsw/iPhone_7_10.3.3_14G60_Restore.ipsw`
    - `ipsw/iPodtouch_10.3.3_14G60_Restore.ipsw`
    - `ipsw/iPodtouch_12.3.1_16F8202_Restore.ipsw`
    - `ipsw/iPodtouch_7_15.8.8_19H422_Restore.ipsw`（可选，仅用于离线对比校验）
-2. **准备已解密的 12.3.1 `iBSS.img4` / `iBEC.img4`**（任选一种方式）：
-   - **方式 A（推荐，直接真机 DFU 解密）**：将 iPod touch 7 手动进入 **DFU 模式**，运行：
-     ```bash
-     ./ipod7-ios10.sh decrypt-iboot
-     ```
-     脚本会自动用内置 `bin/macos/gaster` 从 `ipsw/iPodtouch_12.3.1_16F8202_Restore.ipsw` 解密并打补丁生成 `resources/ramdisk/{iBSS,iBEC}.img4`。
-   - **方式 B（已有本地 12.3.1 Ramdisk 镜像）**：直接将已制作好的 `iBSS.img4`、`iBEC.img4`（以及用于 `./ipod7-ios10.sh ramdisk` 的 `ramdisk.img4`、`devicetree.img4`、`trustcache.img4`、`kernelcache.img4`、`logo.img4`）复制到 `resources/ramdisk/` 目录。
+2. **一键构建本地 12.3.1 SSH Ramdisk（含已解密的 `iBSS.img4` / `iBEC.img4`）**：
+   将 iPod touch 7 手动进入 **DFU 模式**，运行：
+   ```bash
+   ./ipod7-ios10.sh build-ramdisk
+   ```
+   脚本会自动用内置工具与 `resources/ramdisk/` 素材，从 `ipsw/iPodtouch_12.3.1_16F8202_Restore.ipsw` 构建完整的本地 Ramdisk 镜像到 `resources/ramdisk/dist/`。
+   > 如已有 `iBSS.img4` / `iBEC.img4`，也可运行 `./ipod7-ios10.sh build-ramdisk --skip-iboot` 离线重建其余镜像；若仅需解密 `iBSS`/`iBEC` 可运行 `./ipod7-ios10.sh decrypt-iboot`。
 
 ### 1. 环境与资产检查
 ```bash
@@ -64,7 +64,7 @@
 ```
 
 ### 4. 引导本地 SSH Ramdisk 并注入全部用户态驱动
-手动将设备进入 **DFU 模式**，使用本项目内置的 `resources/ramdisk/` 直接引导本地 Ramdisk（无需外部 `SSHRD_Script_arm64`）：
+手动将设备进入 **DFU 模式**，使用本项目构建好的 `resources/ramdisk/dist/` 直接引导本地 Ramdisk（无需外部 `SSHRD_Script_arm64`）：
 ```bash
 ./ipod7-ios10.sh ramdisk
 ```
@@ -95,7 +95,8 @@
   - [`resources/py/build_turdus_ipsw.py`](resources/py/build_turdus_ipsw.py)：以 12.3.1 IPSW 为外壳封装可刷入的 10.3.3 定制 IPSW。
 - **独立底层脚本**（均已被 `ipod7-ios10.sh` 整合，仍可单独调用）：
   - [`shs/boot-ibec.sh`](shs/boot-ibec.sh)：使用本地 `bin/macos/{gaster,irecovery}` + 12.3.1 iBSS/iBEC 直接引导脚本。
-  - [`shs/boot-ramdisk.sh`](shs/boot-ramdisk.sh)：使用本地 `bin/macos/{gaster,irecovery}` + `resources/ramdisk/*.img4` 引导本地 SSH Ramdisk。
+  - [`shs/build-ramdisk.sh`](shs/build-ramdisk.sh)：使用本地 `bin/macos/*` 与 `resources/ramdisk/` 素材自动构建 12.3.1 SSH Ramdisk 到 `resources/ramdisk/dist/`。
+  - [`shs/boot-ramdisk.sh`](shs/boot-ramdisk.sh)：使用本地 `bin/macos/{gaster,irecovery}` + `resources/ramdisk/dist/*.img4` 引导本地 SSH Ramdisk。
   - [`shs/flash-turdus.sh`](shs/flash-turdus.sh)：`turdus_merula` 刷机与引导辅助脚本。
   - [`shs/build-lab.sh`](shs/build-lab.sh)：离线分析包与回归测试入口。
 

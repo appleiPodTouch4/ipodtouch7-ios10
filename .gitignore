@@ -17,7 +17,7 @@ ipsw/
 dist/
 turdus_merula/
 turdus_m3rula*/
-resources/ramdisk/*.img4
+resources/ramdisk/dist/
 
 # 离线分析生成产物与报告
 port/N112AP/

@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 LOCAL_BIN="$ROOT/bin/macos"
-RAMDISK_DIR="${RAMDISK_DIR:-$ROOT/resources/ramdisk}"
+RAMDISK_DIR="${RAMDISK_DIR:-$ROOT/resources/ramdisk/dist}"
 
 GASTER_BIN="$LOCAL_BIN/gaster"
 IRECOVERY_BIN="$LOCAL_BIN/irecovery"
@@ -17,7 +17,7 @@ usage() {
 直接引导本地 12.3.1 SSH Ramdisk（不依赖外部 SSHRD_Script_arm64）。
 
 选项:
-  --ramdisk-dir DIR   覆盖本地 ramdisk 镜像目录（默认 resources/ramdisk）
+  --ramdisk-dir DIR   覆盖本地 ramdisk 镜像目录（默认 resources/ramdisk/dist）
   --check             仅检查工具与本地 ramdisk 镜像完整性，不执行引导
   -h, --help          显示本帮助
 EOF

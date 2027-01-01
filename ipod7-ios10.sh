@@ -60,7 +60,9 @@ iPod touch 7 (N112AP) · iOS 10.3.3 (14G60) 一站式构建 / 刷入 / 驱动注
 
 子命令:
   check                   检查依赖工具、源 IPSW、本地引导包与注入驱动资产完整性
-  decrypt-iboot           (需先手动进 DFU) 用本地 gaster 从 ipsw/ 12.3.1 IPSW 解密生成 resources/ramdisk/{iBSS,iBEC}.img4
+  build-ramdisk [选项]    (需先手动进 DFU) 自动构建完整 12.3.1 本地 SSH Ramdisk 到 resources/ramdisk/dist/
+    --skip-iboot          复用已存在的 iBSS.img4/iBEC.img4，离线重建其余 Ramdisk 镜像
+  decrypt-iboot           (需先手动进 DFU) 仅解密生成 resources/ramdisk/dist/{iBSS,iBEC}.img4
   build [选项]            制作引导固件包（可选同时构建可刷入的定制 IPSW）
     --ipsw                额外构建 dist/iPod9,1_10.3.3_14G60_turdus.ipsw
     --reuse-rootfs        构建 IPSW 时复用已有 rootfs DMG（加快二次打包）
@@ -68,7 +70,7 @@ iPod touch 7 (N112AP) · iOS 10.3.3 (14G60) 一站式构建 / 刷入 / 驱动注
   flash [选项]            使用 turdus_merula 刷入定制 IPSW（需先手动进 DFU）
     --skip-pwn            跳过自动 turdusra1n -D
     --ipsw PATH           指定自定义 IPSW 路径
-  ramdisk [选项]          使用本地 resources/ramdisk/ 引导 SSH Ramdisk（需先手动进 DFU，不依赖外部 SSHRD）
+  ramdisk [选项]          使用本地 resources/ramdisk/dist/ 引导 SSH Ramdisk（需先手动进 DFU，不依赖外部 SSHRD）
     --check               仅检查本地 ramdisk 镜像与工具
   inject [选项]           通过已进入的本地 SSH Ramdisk 注入全部 N112 用户态驱动并清理缓存
     --data-dev DEV        指定 Data 分区设备节点（默认 /dev/disk0s1s3）
@@ -80,11 +82,12 @@ iPod touch 7 (N112AP) · iOS 10.3.3 (14G60) 一站式构建 / 刷入 / 驱动注
   -h, --help              显示本帮助
 
 典型完整流程:
-  1. ./ipod7-ios10.sh build --ipsw     # 制作定制 IPSW 与 SEPless 引导包
-  2. ./ipod7-ios10.sh flash            # 手动进 DFU 后刷入定制 IPSW
-  3. ./ipod7-ios10.sh ramdisk          # 手动进 DFU 后使用本地 resources/ramdisk 引导
-  4. ./ipod7-ios10.sh inject           # 注入 Wi-Fi / 双摄 / 蓝牙驱动并清理弹窗与残留图标
-  5. ./ipod7-ios10.sh boot             # 手动进 DFU 后引导进入 iOS 10.3.3 桌面
+  1. ./ipod7-ios10.sh build-ramdisk    # 首次克隆：手动进 DFU 一键生成本地 12.3.1 Ramdisk (含 iBSS/iBEC)
+  2. ./ipod7-ios10.sh build --ipsw     # 制作定制 IPSW 与 SEPless 引导包
+  3. ./ipod7-ios10.sh flash            # 手动进 DFU 后刷入定制 IPSW
+  4. ./ipod7-ios10.sh ramdisk          # 手动进 DFU 后引导本地 resources/ramdisk/dist
+  5. ./ipod7-ios10.sh inject           # 注入 Wi-Fi / 双摄 / 蓝牙驱动并清理弹窗与残留图标
+  6. ./ipod7-ios10.sh boot             # 手动进 DFU 后引导进入 iOS 10.3.3 桌面
 EOF
 }
 
@@ -191,8 +194,8 @@ cmd_check() {
     echo "=== 3. 检查用户态驱动注入资产 ==="
     check_driver_assets || echo "  [INFO] 部分驱动资产尚未生成（首次部署前请准备好 .work/ibec-14G60/ 资产）"
 
-    echo "=== 4. 检查本地 Ramdisk (resources/ramdisk) ==="
-    "$ROOT/shs/boot-ramdisk.sh" --check || echo "  [INFO] 缺少本地 ramdisk/*.img4；如仅需制作引导包，可先手动进 DFU 运行 ./ipod7-ios10.sh decrypt-iboot"
+    echo "=== 4. 检查本地 Ramdisk (resources/ramdisk/dist) ==="
+    "$ROOT/shs/boot-ramdisk.sh" --check || echo "  [INFO] 缺少本地 ramdisk 产物；请先手动进 DFU 运行 ./ipod7-ios10.sh build-ramdisk"
 
     echo "=== 5. 检查定制 IPSW ==="
     if [[ -f "$ROOT/dist/iPod9,1_10.3.3_14G60_turdus.ipsw" ]]; then
@@ -202,14 +205,19 @@ cmd_check() {
     fi
 }
 
+cmd_build_ramdisk() {
+    echo "[INFO] 调用 shs/build-ramdisk.sh 构建本地 12.3.1 SSH Ramdisk..."
+    exec "$ROOT/shs/build-ramdisk.sh" "$@"
+}
+
 cmd_decrypt_iboot() {
     local ipsw_12="$ROOT/ipsw/iPodtouch_12.3.1_16F8202_Restore.ipsw"
-    local out_dir="$ROOT/resources/ramdisk"
+    local out_dir="$ROOT/resources/ramdisk/dist"
     local gaster="$ROOT/bin/macos/gaster"
     local img4="$ROOT/bin/macos/img4"
     local img4tool="$ROOT/bin/macos/img4tool"
     local iboot_patcher="$ROOT/bin/macos/iBoot64Patcher"
-    local shsh="$ROOT/resources/shsh/0x8010.shsh2"
+    local shsh="$ROOT/resources/ramdisk/0x8010.shsh2"
 
     [[ -f "$ipsw_12" ]] || { echo "[ERR] 缺少 12.3.1 IPSW: $ipsw_12" >&2; exit 1; }
     for t in "$gaster" "$img4" "$img4tool" "$iboot_patcher"; do
@@ -258,12 +266,11 @@ cmd_build() {
         esac
     done
 
-    if [[ ! -f "$ROOT/resources/ramdisk/iBSS.img4" || ! -f "$ROOT/resources/ramdisk/iBEC.img4" ]] && \
+    if [[ ! -f "$ROOT/resources/ramdisk/dist/iBSS.img4" || ! -f "$ROOT/resources/ramdisk/dist/iBEC.img4" ]] && \
        [[ ! -f "$WORK/iBSS.n112.img4" || ! -f "$WORK/iBEC.n112.14G60.img4" ]]; then
-        echo "[ERR] 缺少已解密的 12.3.1 iBSS.img4 / iBEC.img4（resources/ramdisk/）。" >&2
-        echo "      请任选以下方式后再执行 ./ipod7-ios10.sh build：" >&2
-        echo "      1) 将设备手动进入 DFU 模式并执行: ./ipod7-ios10.sh decrypt-iboot" >&2
-        echo "      2) 将已有的 12.3.1 iBSS.img4 / iBEC.img4 复制到 resources/ramdisk/ 目录" >&2
+        echo "[ERR] 缺少已解密的 12.3.1 iBSS.img4 / iBEC.img4（resources/ramdisk/dist/）。" >&2
+        echo "      请将设备手动进入 DFU 模式并执行: ./ipod7-ios10.sh build-ramdisk" >&2
+        echo "      （如仅需解密 iBSS/iBEC，也可执行: ./ipod7-ios10.sh decrypt-iboot）" >&2
         exit 1
     fi
 
@@ -480,6 +487,7 @@ shift
 
 case "$SUBCMD" in
     check) ensure_python; cmd_check "$@" ;;
+    build-ramdisk) cmd_build_ramdisk "$@" ;;
     decrypt-iboot) cmd_decrypt_iboot "$@" ;;
     build) ensure_python; cmd_build "$@" ;;
     flash) ensure_python; cmd_flash "$@" ;;
