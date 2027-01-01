@@ -130,18 +130,21 @@ find_turdus_bin() {
             fi
         done
     fi
+    # 仅优先使用当前项目目录内的 turdus_merula，不再误捡桌面上的旧目录
+    for cand in \
+        "$TURDUS_DEFAULT_DIR/$name" \
+        "$TURDUS_DEFAULT_DIR/bin/$name" \
+        "$ROOT"/turdus*/"$name" \
+        "$ROOT"/turdus*/bin/"$name"; do
+        if [[ -x "$cand" ]]; then
+            echo "$cand"
+            return 0
+        fi
+    done
     if command -v "$name" >/dev/null 2>&1; then
         command -v "$name"
         return 0
     fi
-    for base in "$ROOT" "$HOME/Desktop" "$HOME/Downloads" "/Applications"; do
-        for cand in "$base"/turdus*/"$name" "$base"/turdus*/bin/"$name"; do
-            if [[ -x "$cand" ]]; then
-                echo "$cand"
-                return 0
-            fi
-        done
-    done
     if [[ "$allow_download" -eq 1 ]]; then
         download_turdus || return 1
         for cand in "$TURDUS_DEFAULT_DIR/$name" "$TURDUS_DEFAULT_DIR/bin/$name"; do
@@ -155,7 +158,20 @@ find_turdus_bin() {
 }
 
 check_dfu() {
+    local require_clean="${1:-0}"
     if system_profiler SPUSBDataType 2>/dev/null | grep -q "DFU Mode"; then
+        local irec="$ROOT/bin/macos/irecovery"
+        if [[ "$require_clean" -eq 1 && -x "$irec" ]]; then
+            local pwnd
+            pwnd="$("$irec" -q 2>/dev/null | awk '/^PWND:/ {print $2}' || true)"
+            if [[ -n "$pwnd" ]]; then
+                echo "[WARN] 检测到设备当前处于已被 pwn 的 DFU 模式 (PWND: $pwnd，例如刚执行过 gaster / decrypt-iboot)。" >&2
+                echo "[WARN] turdusra1n 需要干净的原生 DFU 模式，否则会报 ERROR_CODE: 15 (unknown pwned DFU)。" >&2
+                echo "[INFO] 请手动重新进入干净的 DFU 模式（长按电源键 + 音量减键约 8 秒黑屏后，松开电源键继续按住音量减键约 8 秒），" >&2
+                echo "       然后再重新执行 ./ipod7-ios10.sh flash。" >&2
+                return 2
+            fi
+        fi
         echo "[OK] 检测到设备已处于 DFU 模式"
         return 0
     else
@@ -235,7 +251,7 @@ if [[ "$MODE" == "--pwn" ]]; then
         echo "[ERR] 未找到 turdusra1n。" >&2
         exit 1
     }
-    check_dfu || exit 1
+    check_dfu 1 || exit 1
     echo "[INFO] 正在执行: $TR_BIN -D"
     exec "$TR_BIN" -D ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
 fi
@@ -256,7 +272,11 @@ if [[ "$MODE" == "--restore" || "$MODE" == "--baseline-12" ]]; then
         echo "[ERR] 未找到 turdusra1n。" >&2
         exit 1
     }
-    check_dfu || exit 1
+    if [[ "$SKIP_PWN" -eq 0 ]]; then
+        check_dfu 1 || exit 1
+    else
+        check_dfu 0 || exit 1
+    fi
 
     TM_WORK="$(cd -- "$(dirname -- "$TM_BIN")" && pwd)"
     # 若二进制位于 bin/ 子目录，切换到其上层目录以便生成 image4/
