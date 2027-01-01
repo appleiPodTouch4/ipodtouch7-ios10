@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 WORK="$ROOT/.work/ibec-14G60"
-DATA_DEV="${DATA_DEV:-auto}"
+DATA_DEV="${DATA_DEV:-/dev/disk0s1s3}"
 ROOTFS_DEV="${ROOTFS_DEV:-/dev/disk0s1s1}"
 VENV_DIR="${VENV_DIR:-$ROOT/.venv}"
 PYTHON_BIN=""
@@ -81,7 +81,7 @@ iPod touch 7 (N112AP) · iOS 10.3.3 (14G60) 一站式构建 / 刷入 / 驱动注
   ramdisk [选项]          使用本地 resources/ramdisk/dist/ 引导 SSH Ramdisk（需先手动进 DFU，不依赖外部 SSHRD）
     --check               仅检查本地 ramdisk 镜像与工具
   inject [选项]           通过已进入的本地 SSH Ramdisk 注入全部 N112 用户态驱动并清理缓存
-    --data-dev DEV        指定 Data 分区设备节点（默认 auto：优先 /dev/disk0s1s3，否则 /dev/disk0s1s2）
+    --data-dev DEV        指定 Data 分区设备节点（默认 /dev/disk0s1s3，不存在时自动新建并改 fstab）
     --no-clean            仅注入 Wi-Fi/相机/蓝牙驱动，不禁用 biometrickitd 或移除 iPhone App
   boot [选项]             使用 12.3.1 iBSS + iBEC 引导已刷入的 iOS 10.3.3（需先手动进 DFU）
     --build               引导前重新构建引导包
@@ -166,6 +166,7 @@ check_driver_assets() {
         "$WORK/BTServer.10patched"
         "$WORK/N112_MT/CameraSetup.plist"
         "$WORK/N112_MT/AVCaptureSession.plist"
+        "$WORK/var_14g60.tar"
     )
     for p in "${assets[@]}"; do
         if [[ -e "$p" ]]; then
@@ -359,32 +360,60 @@ cmd_inject() {
         root@localhost
     )
 
-    echo "[1/5] 连接 SSHRD 并挂载 $ROOTFS_DEV (/mnt1) 与 Data 分区 ($DATA_DEV -> /mnt2)..."
-    "${ssh_cmd[@]}" "
+    echo "[1/5] 连接 SSHRD，挂载 $ROOTFS_DEV (/mnt1) 并准备非加密 SEPless Data 分区 ($DATA_DEV -> /mnt2)..."
+    local need_var_init=0
+    local mount_out
+    mount_out="$("${ssh_cmd[@]}" "
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 set -e
-DATA_DEV='$DATA_DEV'
-if [ \"\$DATA_DEV\" = 'auto' ]; then
-    if [ -e /dev/disk0s1s3 ]; then
-        DATA_DEV=/dev/disk0s1s3
-    elif [ -e /dev/disk0s1s2 ]; then
-        DATA_DEV=/dev/disk0s1s2
-    else
-        echo '[ERR] 未找到 Data 分区 (/dev/disk0s1s2 或 /dev/disk0s1s3):' >&2
-        ls -la /dev/disk* >&2
-        exit 1
-    fi
-fi
-echo \"[INFO] 选定 Data 分区: \$DATA_DEV\"
+mkdir -p /mnt1 /mnt2
 if ! /sbin/mount | grep -q ' on /mnt1 '; then
     /sbin/mount_apfs $ROOTFS_DEV /mnt1
 fi
+if [ ! -e '$DATA_DEV' ]; then
+    if [ '$DATA_DEV' = '/dev/disk0s1s3' ]; then
+        echo '[INFO] 未检测到 /dev/disk0s1s3，正在新建非加密 APFS Data 卷...'
+        /sbin/newfs_apfs -A -i -v Data /dev/disk0s1
+        sleep 1
+        echo '__NEED_VAR_INIT__'
+    else
+        echo '[ERR] 指定的 Data 分区不存在: $DATA_DEV' >&2
+        exit 1
+    fi
+fi
 if ! /sbin/mount | grep -q ' on /mnt2 '; then
-    /sbin/mount_apfs \"\$DATA_DEV\" /mnt2
+    /sbin/mount_apfs '$DATA_DEV' /mnt2
+fi
+if ! grep -Fq '$DATA_DEV /private/var' /mnt1/etc/fstab 2>/dev/null; then
+    echo '[INFO] 更新 /mnt1/etc/fstab，将 /private/var 指向 $DATA_DEV（无 protect 加密标记）...'
+    cp -n /mnt1/etc/fstab /mnt1/etc/fstab.orig 2>/dev/null || true
+    cat > /mnt1/etc/fstab <<FSTAB
+$ROOTFS_DEV / apfs ro 0 1
+$DATA_DEV /private/var apfs rw,nosuid,nodev 0 2
+FSTAB
 fi
 echo '[OK] 分区已挂载:'
 /sbin/mount | grep /mnt
-"
+echo '[OK] 当前 /mnt1/etc/fstab:'
+cat /mnt1/etc/fstab
+")"
+    echo "$mount_out" | grep -v '^__NEED_VAR_INIT__$' || true
+    if echo "$mount_out" | grep -q '^__NEED_VAR_INIT__$'; then
+        need_var_init=1
+    fi
+
+    if [[ "$need_var_init" -eq 1 ]]; then
+        echo "[1b/5] 正在初始化新建的 $DATA_DEV (/mnt2) 目录骨架 (var_14g60.tar)..."
+        cat "$WORK/var_14g60.tar" | \
+            "${ssh_cmd[@]}" '
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+set -e
+tar -C /mnt2 -xpf -
+mkdir -p /mnt2/keybags /mnt2/run /mnt2/tmp /mnt2/logs
+chmod 1777 /mnt2/tmp
+echo "[OK] /mnt2 初始 /private/var 目录结构已写入。"
+'
+    fi
 
     echo "[2/5] 注入 Wi-Fi 固件 (BCM43452 / baccus-2)..."
     tar -C "$WORK/wifi_n112" -cf - C-43452__s-A3 baccus-2-PlatformConfig.plist | \

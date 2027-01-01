@@ -9,6 +9,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zipfile
 
@@ -172,6 +173,44 @@ def _build_mediatoolbox(mt_n102: Path, mt_d10: Path, mt_n112: Path, out_mt_dir: 
     (out_mt_dir / 'AVCaptureSession.plist').write_bytes(plistlib.dumps(merged_sess, fmt=plistlib.FMT_BINARY))
 
 
+def _build_var_template(src_var: Path, dst_tar: Path) -> None:
+    """打包 10.3.3 /private/var 目录骨架并恢复 iOS 标准数字 UID/GID（无需 sudo）。"""
+    uid_gid_map = {
+        'Keychains': (64, 0),
+        'Managed Preferences/mobile': (501, 501),
+        'MobileDevice/ProvisioningProfiles': (501, 501),
+        'db/UpdateMetrics': (501, 501),
+        'db/datadetectors': (257, 257),
+        'db/findmydevice': (254, 254),
+        'db/lsd': (501, 501),
+        'empty': (0, 3),
+        'installd': (33, 33),
+        'logs/mediaserverd': (501, 501),
+        'networkd': (24, 0),
+        'run': (0, 1),
+    }
+
+    def _owner_for(rel: str) -> tuple[int, int]:
+        if rel == 'mobile' or rel.startswith('mobile/'):
+            return (501, 501)
+        if rel == 'wireless' or rel.startswith('wireless/'):
+            return (25, 25)
+        return uid_gid_map.get(rel, (0, 0))
+
+    with tarfile.open(dst_tar, 'w') as tf:
+        for p in sorted(src_var.rglob('*')):
+            rel = p.relative_to(src_var).as_posix()
+            ti = tf.gettarinfo(str(p), arcname=rel)
+            ti.uid, ti.gid = _owner_for(rel)
+            ti.uname = ''
+            ti.gname = ''
+            if ti.isfile():
+                with open(p, 'rb') as f:
+                    tf.addfile(ti, f)
+            else:
+                tf.addfile(ti)
+
+
 def build_drivers(work_dir: Path = WORK_DIR) -> dict:
     """从本地三份官方 IPSW 自动生成全部 N112AP 用户态驱动资产。"""
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -180,6 +219,7 @@ def build_drivers(work_dir: Path = WORK_DIR) -> dict:
     bluetool_dst = work_dir / 'BlueTool.10compat'
     btserver_dst = work_dir / 'BTServer.10patched'
     mt_dst = work_dir / 'N112_MT'
+    var_tar_dst = work_dir / 'var_14g60.tar'
 
     with tempfile.TemporaryDirectory(prefix='ipod7_drv_') as td:
         tdir = Path(td)
@@ -230,6 +270,11 @@ def build_drivers(work_dir: Path = WORK_DIR) -> dict:
 
             shutil.copytree(m10 / 'System/Library/Frameworks/MediaToolbox.framework/D10', mt_cache_d10)
 
+            src_var = m10 / 'private/var'
+            firmware.require(src_var.is_dir(), f'missing 10.3.3 private/var: {src_var}')
+            _build_var_template(src_var, var_tar_dst)
+            print('[OK] 已打包 10.3.3 /private/var 模板 (var_14g60.tar)')
+
         # 3) 10.3.3 N102 IPSW: N102 MediaToolbox
         with _mount_ipsw_rootfs(IPSW_N102, tdir, 'n102_10') as mn102:
             shutil.copytree(mn102 / 'System/Library/Frameworks/MediaToolbox.framework/N102', mt_cache_n102)
@@ -248,6 +293,7 @@ def build_drivers(work_dir: Path = WORK_DIR) -> dict:
         'bluetool': str(bluetool_dst),
         'btserver': str(btserver_dst),
         'mediatoolbox_dir': str(mt_dst),
+        'var_template': str(var_tar_dst),
     }
 
 
