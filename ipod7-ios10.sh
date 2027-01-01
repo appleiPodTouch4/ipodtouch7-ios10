@@ -384,13 +384,13 @@ fi
 if ! /sbin/mount | grep -q ' on /mnt2 '; then
     /sbin/mount_apfs '$DATA_DEV' /mnt2
 fi
+if [ ! -d /mnt2/mobile ]; then
+    echo '__NEED_VAR_INIT__'
+fi
 if ! grep -Fq '$DATA_DEV /private/var' /mnt1/etc/fstab 2>/dev/null; then
     echo '[INFO] 更新 /mnt1/etc/fstab，将 /private/var 指向 ${DATA_DEV}（无 protect 加密标记）...'
     cp -n /mnt1/etc/fstab /mnt1/etc/fstab.orig 2>/dev/null || true
-    cat > /mnt1/etc/fstab <<FSTAB
-$ROOTFS_DEV / apfs ro 0 1
-$DATA_DEV /private/var apfs rw,nosuid,nodev 0 2
-FSTAB
+    printf '%s / apfs ro 0 1\n%s /private/var apfs rw,nosuid,nodev 0 2\n' '$ROOTFS_DEV' '$DATA_DEV' > /mnt1/etc/fstab
 fi
 echo '[OK] 分区已挂载:'
 /sbin/mount | grep /mnt
