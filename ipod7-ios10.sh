@@ -191,7 +191,7 @@ cmd_decrypt_iboot() {
 
     local tmp_dir
     tmp_dir="$(mktemp -d /tmp/ipod7_iboot.XXXXXX)"
-    trap 'rm -rf "$tmp_dir"' EXIT
+    trap "rm -rf '$tmp_dir'" EXIT
 
     echo "[1/4] 从 12.3.1 IPSW 提取 iBSS / iBEC..."
     unzip -p "$ipsw_12" Firmware/dfu/iBSS.n112.RELEASE.im4p > "$tmp_dir/iBSS.im4p"
@@ -294,7 +294,7 @@ cmd_inject() {
 
     local tmp_dir
     tmp_dir="$(mktemp -d /tmp/ipod7_inject.XXXXXX)"
-    trap 'rm -rf "$tmp_dir"' EXIT
+    trap "rm -rf '$tmp_dir'" EXIT
 
     local proxy_py="$tmp_dir/sshrd_proxy.py"
     ensure_proxy "$proxy_py"
